@@ -1,0 +1,716 @@
+[
+  {
+    "commit_hash": "f51f5828c167f26d77b4335d61a1080028984b9a",
+    "short_hash": "f51f582",
+    "branch": "main",
+    "author": "bunny1307 <bedhachary1307n@gmail.com>",
+    "date": "Sunday, November 29, 2026 at 09:23:29 PM +0530",
+    "message": "Merge branch 'feat/movement-reload-controls': Add exact OBB hit lines for doors and interior props",
+    "is_merge": true,
+    "parent_hashes": [
+      "c9bcf5efb6bc5569c077cb0db5293edbf8599ea0",
+      "85784bae49a7c81e4ab46a419b053f0ef5353d4b"
+    ],
+    "files_modified": [
+      {
+        "status": "M",
+        "file": "src/buildings/house2bhk.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/worldDecorator.ts"
+      }
+    ]
+  },
+  {
+    "commit_hash": "85784bae49a7c81e4ab46a419b053f0ef5353d4b",
+    "short_hash": "85784ba",
+    "branch": "feat/movement-reload-controls",
+    "author": "mkd917 <210021003+mkd917@users.noreply.github.com>",
+    "date": "Saturday, November 28, 2026 at 12:09:37 PM +0530",
+    "message": "Add exact OBB hit lines for all doors and small interior house props",
+    "is_merge": false,
+    "parent_hashes": [
+      "c9bcf5efb6bc5569c077cb0db5293edbf8599ea0"
+    ],
+    "files_modified": [
+      {
+        "status": "M",
+        "file": "src/buildings/house2bhk.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/worldDecorator.ts"
+      }
+    ]
+  },
+  {
+    "commit_hash": "c9bcf5efb6bc5569c077cb0db5293edbf8599ea0",
+    "short_hash": "c9bcf5e",
+    "branch": "main",
+    "author": "bunny1307 <bedhachary1307n@gmail.com>",
+    "date": "Friday, November 27, 2026 at 11:24:05 PM +0530",
+    "message": "Merge branch 'feat/movement-reload-controls': Add 3-stage reload, sensitivity settings UI, touch controls, and movement fixes",
+    "is_merge": true,
+    "parent_hashes": [
+      "1e8ad3ab840d3eb13db164edb6d25a3a02271554",
+      "e027e6fa0073dff1e6c454467f0f8ca1361f718b"
+    ],
+    "files_modified": [
+      {
+        "status": "M",
+        "file": "index.html"
+      },
+      {
+        "status": "A",
+        "file": "src/controlsSettings.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/inventory.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/player.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/reloadSystem.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/soldierRig.ts"
+      }
+    ]
+  },
+  {
+    "commit_hash": "e027e6fa0073dff1e6c454467f0f8ca1361f718b",
+    "short_hash": "e027e6f",
+    "branch": "feat/movement-reload-controls",
+    "author": "mkd917 <210021003+mkd917@users.noreply.github.com>",
+    "date": "Friday, November 27, 2026 at 09:52:01 PM +0530",
+    "message": "Fix Shift+UpArrow running movement/kinematics and show clip/reserve (0/0 when empty)",
+    "is_merge": false,
+    "parent_hashes": [
+      "9b6bcbcd730da646461daec6a4232a50c81a35a1"
+    ],
+    "files_modified": [
+      {
+        "status": "M",
+        "file": "index.html"
+      },
+      {
+        "status": "M",
+        "file": "src/inventory.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/player.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/soldierRig.ts"
+      }
+    ]
+  },
+  {
+    "commit_hash": "9b6bcbcd730da646461daec6a4232a50c81a35a1",
+    "short_hash": "9b6bcbc",
+    "branch": "feat/movement-reload-controls",
+    "author": "mkd917 <210021003+mkd917@users.noreply.github.com>",
+    "date": "Friday, November 27, 2026 at 09:36:37 PM +0530",
+    "message": "Improve walk/run animations, add 3-stage gun reload UI, and add sensitivity/touch controls",
+    "is_merge": false,
+    "parent_hashes": [
+      "1e8ad3ab840d3eb13db164edb6d25a3a02271554"
+    ],
+    "files_modified": [
+      {
+        "status": "M",
+        "file": "index.html"
+      },
+      {
+        "status": "A",
+        "file": "src/controlsSettings.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/inventory.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/player.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/reloadSystem.ts"
+      },
+      {
+        "status": "M",
+        "file": "src/soldierRig.ts"
+      }
+    ]
+  },
+  {
+    "commit_hash": "1e8ad3ab840d3eb13db164edb6d25a3a02271554",
+    "short_hash": "1e8ad3a",
+    "branch": "main",
+    "author": "bunny1307 <bedhachary1307n@gmail.com>",
+    "date": "Friday, November 27, 2026 at 09:17:48 PM +0530",
+    "message": "Add parallel development and Git collaboration rules",
+    "is_merge": false,
+    "parent_hashes": [
+      "4e5bfdec4de972ccd5d99c40c5826bb8826ae097"
+    ],
+    "files_modified": [
+      {
+        "status": "A",
+        "file": "COLLABORATION.md"
+      }
+    ]
+  },
+  {
+    "commit_hash": "4e5bfdec4de972ccd5d99c40c5826bb8826ae097",
+    "short_hash": "4e5bfde",
+    "branch": "main",
+    "author": "mkd917 <210021003+mkd917@users.noreply.github.com>",
+    "date": "Friday, November 27, 2026 at 08:55:10 PM +0530",
+    "message": "Update project files",
+    "is_merge": false,
+    "parent_hashes": [],
+    "files_modified": [
+      {
+        "status": "A",
+        "file": ".gitignore"
+      },
+      {
+        "status": "A",
+        "file": "index.html"
+      },
+      {
+        "status": "A",
+        "file": "package-lock.json"
+      },
+      {
+        "status": "A",
+        "file": "package.json"
+      },
+      {
+        "status": "A",
+        "file": "public/draco/draco_decoder.js"
+      },
+      {
+        "status": "A",
+        "file": "public/draco/draco_decoder.wasm"
+      },
+      {
+        "status": "A",
+        "file": "public/draco/draco_encoder.js"
+      },
+      {
+        "status": "A",
+        "file": "public/draco/draco_wasm_wrapper.js"
+      },
+      {
+        "status": "A",
+        "file": "public/models/MODEL_MAP.md"
+      },
+      {
+        "status": "A",
+        "file": "public/models/buildings/abandoned_house.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/buildings/city_buildings_22_pack.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/buildings/house_with_interior.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/buildings/living_room_kitchen_bedroom.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/buildings/realistic_house_with_interior.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/characters/military_man_army_man_soldier.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/nature/grass.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/nature/oak_trees.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/nature/stones_and_grass.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/nature/trees.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/nature/trees_low_poly.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/army_supply_box.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/barrier_bloody.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_alarm_clock.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_ammo_box.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_barricade_fixed.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_barricade_road.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bathtub.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bed_bunk.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bed_double.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bed_single.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bench.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_books_set.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_bookshelf.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_brass_pan.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_ceiling_fan.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_cell_sink.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_cell_toilet.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_chemistry_set.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_clipboard.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_coat_rack.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_coffee_cart.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_coffee_machine.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_computer_screen.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_crowbar.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_crutches.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_desk.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_desk_lamp.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_door_front.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_door_interior.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_door_wood.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_doormat.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_fire_alarm.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_flood_lights.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_football.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_gamepad.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_hospital_bed.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_jail_gate.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_keyboard.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_kitchen_fridge.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_kitchen_stove.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_laptop.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_medical_cart.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_medical_tape.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_metal_stool.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_microwave.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_notepads.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_office_chair.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_planter_box.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_plunger.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_portable_generator.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_potted_plant.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_projector_screen.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_radio.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_school_chair.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_school_desk.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_security_camera.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_sink.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_sofa.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_stationery.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_steel_shelves.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_steps_stone.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_steps_wood.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_toaster.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_toilet.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_trashcan.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_tv.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_vase.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_wall_clock.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_wet_floor_sign.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_wheelchair.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_window_brown.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/cc0_window_white.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/first_aid_cabinet.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/food_pack.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/medical_syringe.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/medicine_pot.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/paintings_and_posters.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/residential_commercial_props.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/retro_room_props.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/props/wooden_weapon_crate.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/vehicles/armored_tank.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/vehicles/civilian_cars_pack.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/vehicles/military_gunship.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/vehicles/police_cruiser.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/vehicles/tactical_4x4.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/weapons/assault_rifle.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/weapons/classic_weapons_pack.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/weapons/pump_shotgun.glb"
+      },
+      {
+        "status": "A",
+        "file": "public/models/weapons/tactical_pistol_9mm.glb"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/abandonedInterior.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/archBuilder.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/cityBuildings.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/hospital.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/house2bhk.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/police.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/school.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/buildings/tower10.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/collision.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/environment.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/grassSystem.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/inventory.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/lightPool.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/main.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/materials.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/modelLoader.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/modelRegistry.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/packExtractor.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/player.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/soldierRig.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/textures.ts"
+      },
+      {
+        "status": "A",
+        "file": "src/worldDecorator.ts"
+      },
+      {
+        "status": "A",
+        "file": "tsconfig.json"
+      },
+      {
+        "status": "A",
+        "file": "vite.config.ts"
+      }
+    ]
+  }
+]
