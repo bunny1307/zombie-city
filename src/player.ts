@@ -503,7 +503,7 @@ export class PlayerController {
       item.clip -= 1;
       this.inventory.refreshHud();
       this.fireCooldown = 1 / Math.max(1, tpl.fireRate ?? 4);
-      this.actionDuration = Math.min(0.26, this.fireCooldown);
+      this.actionDuration = Math.min(0.32, Math.max(0.24, this.fireCooldown));
       this.actionTimer = this.actionDuration;
 
       this.fireWeaponRays(tpl.pellets ?? 1, tpl.spread ?? 0.015, tpl.grip === 'shotgun' ? 0.036 : 0.012);
