@@ -264,8 +264,8 @@ export class ZombieEntity {
 
   takeDamage(amount: number, source: 'sword' | 'knife' | 'gun' | 'explosion' = 'gun'): boolean {
     if (this.isDead) return false;
-    // Level 1 & Level 2 Demons are immune to firearms, knives, and explosions — only the Fantasy Sword can slay them!
-    if (this.role === 'demon' && this.level <= 2 && source !== 'sword') {
+    // Demons across Levels 1–5 are immune to firearms, knives, and explosions — only the Fantasy Sword can slay them!
+    if (this.role === 'demon' && source !== 'sword') {
       this.hpBarTimer = 2.8;
       this.renderHealthBar();
       if (this.healthBarMesh) this.healthBarMesh.visible = true;
@@ -1228,12 +1228,10 @@ export class ZombieManager {
 
     const modeText =
       cfg.level === 5
-        ? 'GOD MODE • GRENADES & 4 ARMED PROTECTORS'
+        ? `GOD MODE • SWORD ONLY [4] • GRENADES & ${cfg.protectorCount} PROTECTORS`
         : cfg.level === 4
-        ? 'ARMED WITH PISTOL & RIFLE'
-        : cfg.level <= 2
-        ? `SLAY WITH GLOWING SWORD [4] • ${cfg.protectorCount} PROTECTORS`
-        : `${cfg.protectorCount} PROTECTORS`;
+        ? `SWORD ONLY [4] • ARMED & ${cfg.protectorCount} PROTECTORS`
+        : `SLAY WITH GLOWING SWORD [4] • ${cfg.protectorCount} PROTECTORS`;
     this.showBanner(
       `DEMON ZOMBIE LEVEL ${cfg.level}/5 HAS SPAWNED!<br><span style="font-size:12px;color:#ffa502">${modeText}</span>`,
       5000
@@ -1283,7 +1281,7 @@ export class ZombieManager {
   }
 
   notifyDemonSwordRequired(z: ZombieEntity) {
-    if (z.role !== 'demon' || z.level > 2 || z.isDead) return;
+    if (z.role !== 'demon' || z.isDead) return;
     const now = performance.now();
     if (now - this.lastSwordNoticeMs < 2600) return;
     this.lastSwordNoticeMs = now;
@@ -1299,7 +1297,7 @@ export class ZombieManager {
       const dist = z.position.distanceTo(pos);
       if (dist <= radius) {
         const dmg = Math.round(maxDamage * Math.max(0.25, 1 - dist / radius));
-        if (z.role === 'demon' && z.level <= 2) {
+        if (z.role === 'demon') {
           z.takeDamage(dmg, 'explosion');
           this.notifyDemonSwordRequired(z);
           continue;
@@ -1327,7 +1325,7 @@ export class ZombieManager {
         toZ.normalize();
         if (lookDir.dot(toZ) > 0.45) {
           hitAny = true;
-          if (z.role === 'demon' && z.level <= 2 && !isSword) {
+          if (z.role === 'demon' && !isSword) {
             z.takeDamage(damage, src);
             this.notifyDemonSwordRequired(z);
             continue;
@@ -1348,6 +1346,13 @@ export class ZombieManager {
       const completedLevel = this.currentDemonLevel;
       this.activeDemon = null;
       this.ruinFading = true;
+      // Immediately despawn all remaining Necromorph protectors once their Demon master is slain
+      for (let i = this.zombies.length - 1; i >= 0; i--) {
+        if (this.zombies[i].role === 'protector') {
+          this.zombies[i].destroy(this.scene);
+          this.zombies.splice(i, 1);
+        }
+      }
       this.currentDemonLevel++;
       if (this.currentDemonLevel <= 5) {
         this.showLevelCompletePrompt(completedLevel, this.currentDemonLevel);
