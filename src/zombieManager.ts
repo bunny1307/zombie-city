@@ -264,8 +264,8 @@ export class ZombieEntity {
           const spellOrigin = this.position.clone().add(new THREE.Vector3(0, 1.45 * levelScale, 0));
           const spellTarget = playerPos.clone().add(new THREE.Vector3(0, 1.1, 0));
           onRangedFire(spellOrigin, spellTarget, 'demon_spell', this.level);
-          if (dist <= meleeRange + 1.0) {
-            onMeleeHit(Math.round(this.meleeDamage * 0.85), true);
+          if (dist <= 18.0) {
+            onMeleeHit(Math.max(10, Math.round(this.meleeDamage * 0.8)), true);
           }
           this.demonSpellCooldown = Math.max(3.6, 5.0 - 0.5 * (this.level - 3));
         }
@@ -887,6 +887,16 @@ export class ZombieManager {
       });
     }
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'BracketRight') {
+        e.preventDefault();
+        void this.jumpToLevel(3, true);
+        return;
+      }
+      if (e.code === 'BracketLeft') {
+        e.preventDefault();
+        void this.jumpToLevel((this.currentDemonLevel % 5) + 1, true);
+        return;
+      }
       if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp' || e.code === 'ArrowRight') {
         document.getElementById('btn-next-level')?.focus();
@@ -895,6 +905,18 @@ export class ZombieManager {
         void this.confirmAndLoadNextLevel();
       }
     });
+
+    // Expose console cheat helpers: typing `level3` or `jumpLevel(3)` jumps straight to that Demon level
+    Object.defineProperty(window, 'level3', {
+      configurable: true,
+      get: () => {
+        void this.jumpToLevel(3, true);
+        return 'Jumping directly to Level 3 (Mixamo Demon Breakout)...';
+      }
+    });
+    (window as unknown as { jumpLevel?: (lvl: number) => void }).jumpLevel = (lvl: number) => {
+      void this.jumpToLevel(lvl, true);
+    };
   }
 
   private showLevelCompletePrompt(completedLevel: number, nextLevel: number) {
@@ -942,19 +964,42 @@ export class ZombieManager {
     this.enemyGrenades = [];
   }
 
-  async confirmAndLoadNextLevel() {
-    if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
-    this.awaitingNextLevelConfirm = false;
-    this.isLoadingLevel = true;
+  private positionPlayerNearRuin(ruinPos: THREE.Vector3) {
+    for (let rad = 26; rad >= 14; rad -= 3) {
+      for (let step = 0; step < 16; step++) {
+        const ang = (step / 16) * Math.PI * 2;
+        const px = ruinPos.x + Math.sin(ang) * rad;
+        const pz = ruinPos.z + Math.cos(ang) * rad;
+        if (!this.isSpawnClear(px, pz, 0.55, 1.8, false)) continue;
+        const py = this.collision.findGroundHeightBelow(new THREE.Vector3(px, 2.5, pz), 0.45, 3.0) ?? 0.25;
+        const dx = ruinPos.x - px;
+        const dz = ruinPos.z - pz;
+        const yaw = Math.atan2(-dx, -dz);
+        this.player.teleport(px, py, pz, yaw);
+        this.player.pitch = 0.04;
+        return;
+      }
+    }
+  }
 
+  private async loadDemonStage(targetLevel: number, teleportNearRuin = false) {
+    if (this.isLoadingLevel) return;
+    this.isLoadingLevel = true;
+    const prevLevel = this.currentDemonLevel;
+    this.awaitingNextLevelConfirm = false;
     const overlay = document.getElementById('level-complete-overlay');
     if (overlay) overlay.style.display = 'none';
 
-    const targetLevel = this.currentDemonLevel;
     try {
-      showLoadingScreen(`Loading Level ${targetLevel} / 5`, 18, `Despawning previous Level ${targetLevel - 1} ruins, demon & protectors...`);
+      showLoadingScreen(
+        `Loading Level ${targetLevel} / 5`,
+        18,
+        `Despawning previous Level ${Math.max(1, prevLevel)} ruins, demon & protectors...`
+      );
       await nextAnimationFrame();
       this.clearPreviousDemonStage();
+      this.currentDemonLevel = targetLevel;
+      this.allDemonsDefeated = false;
 
       updateLoadingProgress(48, `Scouting random Ruin site for Level ${targetLevel}...`);
       await nextAnimationFrame();
@@ -963,12 +1008,30 @@ export class ZombieManager {
       await nextAnimationFrame();
       await this.spawnNextDemonZombie();
 
+      if (teleportNearRuin && this.ruinPos) {
+        this.positionPlayerNearRuin(this.ruinPos);
+        this.inventory.selectSlot(3);
+        void this.player.syncEquippedWeapon();
+      }
+
       updateLoadingProgress(96, `Deploying Level ${targetLevel} Protectors...`);
       await nextAnimationFrame();
       await hideLoadingScreen();
+      this.refreshDevHud(this.player.position);
     } finally {
       this.isLoadingLevel = false;
     }
+  }
+
+  async jumpToLevel(level: number, teleportNearRuin = true) {
+    const clamped = Math.max(1, Math.min(5, Math.round(level)));
+    if (!this.hordeReady || this.isLoadingLevel) return;
+    await this.loadDemonStage(clamped, teleportNearRuin);
+  }
+
+  async confirmAndLoadNextLevel() {
+    if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
+    await this.loadDemonStage(this.currentDemonLevel, false);
   }
 
   private refreshDevHud(playerPos: THREE.Vector3) {
