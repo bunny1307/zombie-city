@@ -26,7 +26,12 @@ export interface SoldierAnimState {
   pitch: number;
   grip: WeaponGripPose;
   isAiming: boolean;
+  isFiring?: boolean;
+  isDrawing?: boolean;
+  drawNonce?: number;
   attackProgress: number; // 0 = idle, (0..1] across strike/shot/throw/eat
+  isJumpAttack?: boolean;
+  attackNonce?: number;
   isReloading: boolean;
   reloadProgress?: number; // 0..1 across reload phases
   aimTarget?: THREE.Vector3; // 3D world position where the crosshair is aiming
@@ -69,6 +74,17 @@ export class AnimatedSoldierRig {
   private airTime = 0;
   swordSlashParity = 0;
 
+  private swordMixer: THREE.AnimationMixer | null = null;
+  private swordActions: Record<string, THREE.AnimationAction> = {};
+  private gunActions: Record<string, THREE.AnimationAction> = {};
+  activeSwordAnim = '';
+  activeGunAnim = '';
+  private activeMixamoMode: 'none' | 'sword' | 'gun' | 'unarmed' = 'none';
+  private activeLowerAnim = '';
+  private activeUpperAnim = '';
+  private lastAttackNonce = -1;
+  private lastDrawNonce = -1;
+
   async load(): Promise<boolean> {
     const loader = new GLTFLoader();
     const draco = new DRACOLoader();
@@ -88,54 +104,66 @@ export class AnimatedSoldierRig {
 
       // Build 11-bone anatomical skeleton facing +Z: -X = RIGHT side, +X = LEFT side
       this.rootPelvis = new THREE.Bone();
+      this.rootPelvis.name = 'pelvis';
       this.rootPelvis.position.set(0, 0.88, 0);
 
       this.torsoBone = new THREE.Bone();
+      this.torsoBone.name = 'torso';
       this.torsoBone.position.set(0, 0, 0);
       this.rootPelvis.add(this.torsoBone);
 
       this.headBone = new THREE.Bone();
+      this.headBone.name = 'head';
       this.headBone.position.set(0, 0.64, 0);
       this.torsoBone.add(this.headBone);
 
       // Anatomical LEFT arm (+X)
       this.leftShoulder = new THREE.Bone();
+      this.leftShoulder.name = 'leftShoulder';
       this.leftShoulder.rotation.order = 'YXZ';
       this.leftShoulder.position.set(0.21, 0.50, 0);
       this.torsoBone.add(this.leftShoulder);
 
       this.leftElbow = new THREE.Bone();
+      this.leftElbow.name = 'leftElbow';
       this.leftElbow.position.set(0.24, 0, 0);
       this.leftShoulder.add(this.leftElbow);
 
       // Anatomical RIGHT arm (-X) — matches right hand in FPV and screen right in TPV!
       this.rightShoulder = new THREE.Bone();
+      this.rightShoulder.name = 'rightShoulder';
       this.rightShoulder.rotation.order = 'YXZ';
       this.rightShoulder.position.set(-0.21, 0.50, 0);
       this.torsoBone.add(this.rightShoulder);
 
       this.rightElbow = new THREE.Bone();
+      this.rightElbow.name = 'rightElbow';
       this.rightElbow.position.set(-0.24, 0, 0);
       this.rightShoulder.add(this.rightElbow);
 
       // Anatomical LEFT leg (+X) & RIGHT leg (-X)
       this.leftHip = new THREE.Bone();
+      this.leftHip.name = 'leftHip';
       this.leftHip.position.set(0.10, 0, 0);
       this.rootPelvis.add(this.leftHip);
 
       this.leftKnee = new THREE.Bone();
+      this.leftKnee.name = 'leftKnee';
       this.leftKnee.position.set(0, -0.43, 0);
       this.leftHip.add(this.leftKnee);
 
       this.rightHip = new THREE.Bone();
+      this.rightHip.name = 'rightHip';
       this.rightHip.position.set(-0.10, 0, 0);
       this.rootPelvis.add(this.rightHip);
 
       this.rightKnee = new THREE.Bone();
+      this.rightKnee.name = 'rightKnee';
       this.rightKnee.position.set(0, -0.43, 0);
       this.rightHip.add(this.rightKnee);
 
       // Right hand socket attaches at anatomical RIGHT palm (-0.26m distal from -X elbow)
+      this.rightHandMount.name = 'rightHand';
       this.rightHandMount.position.set(-0.26, -0.015, 0.015);
       this.rightHandMount.rotation.set(Math.PI / 2, Math.PI / 2, 0);
       this.rightElbow.add(this.rightHandMount);
@@ -305,11 +333,163 @@ export class AnimatedSoldierRig {
       this.leftElbow.rotation.y = -0.36;
       this.rightElbow.rotation.y = 0.36;
 
+      await this.loadMixamoClipBanks();
+
       this.loaded = true;
       return true;
     } catch (err) {
       console.warn('Could not load military_man_army_man_soldier.glb:', err);
       return false;
+    }
+  }
+
+  private async fetchJsonClipBank(url: string) {
+    const resp = await fetch(url);
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      clips: Array<{
+        name: string;
+        duration: number;
+        times: number[];
+        pelvisPos: number[];
+        tracks: Record<string, number[]>;
+      }>;
+    };
+    return data.clips;
+  }
+
+  private buildClipFromJson(
+    c: { name: string; duration: number; times: number[]; pelvisPos: number[]; tracks: Record<string, number[]> },
+    allowTracks?: Set<string>,
+    clipName?: string
+  ): THREE.AnimationClip {
+    const kfTracks: THREE.KeyframeTrack[] = [];
+    if (!allowTracks || allowTracks.has('pelvis.position')) {
+      kfTracks.push(new THREE.VectorKeyframeTrack('pelvis.position', c.times, c.pelvisPos));
+    }
+    for (const [bName, vals] of Object.entries(c.tracks)) {
+      const tName = `${bName}.quaternion`;
+      if (!allowTracks || allowTracks.has(tName)) {
+        kfTracks.push(new THREE.QuaternionKeyframeTrack(tName, c.times, vals));
+      }
+    }
+    return new THREE.AnimationClip(clipName ?? c.name, c.duration, kfTracks);
+  }
+
+  private async loadMixamoClipBanks() {
+    this.swordMixer = new THREE.AnimationMixer(this.root);
+    try {
+      const swordClips = await this.fetchJsonClipBank('/models/characters/player_sword_anims.json');
+      for (const c of swordClips) {
+        const action = this.swordMixer.clipAction(this.buildClipFromJson(c));
+        if (c.name === 'slash' || c.name === 'jump_attack' || c.name === 'jump') {
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+          if (c.name === 'slash') action.timeScale = 1.35;
+          if (c.name === 'jump_attack') action.timeScale = 1.55;
+          if (c.name === 'jump') action.timeScale = 1.12;
+        } else {
+          action.setLoop(THREE.LoopRepeat, Infinity);
+        }
+        this.swordActions[c.name] = action;
+      }
+    } catch (err) {
+      console.warn('Sword Mixamo clips skipped:', err);
+    }
+
+    try {
+      const gunClips = await this.fetchJsonClipBank('/models/characters/player_gun_anims.json');
+      const LOWER = new Set([
+        'pelvis.position',
+        'pelvis.quaternion',
+        'leftHip.quaternion',
+        'leftKnee.quaternion',
+        'rightHip.quaternion',
+        'rightKnee.quaternion'
+      ]);
+      const UPPER = new Set([
+        'torso.quaternion',
+        'head.quaternion',
+        'leftShoulder.quaternion',
+        'leftElbow.quaternion',
+        'rightShoulder.quaternion',
+        'rightElbow.quaternion',
+        'rightHand.quaternion'
+      ]);
+
+      const reg = (name: string, clip: THREE.AnimationClip, once = false, timeScale = 1.0, clamp = true) => {
+        const act = this.swordMixer!.clipAction(clip);
+        act.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+        act.clampWhenFinished = clamp;
+        act.timeScale = timeScale;
+        this.gunActions[name] = act;
+      };
+
+      for (const c of gunClips) {
+        if (c.name === 'unarmed_run') {
+          reg('unarmed_run', this.buildClipFromJson(c));
+          reg('run_lower', this.buildClipFromJson(c, LOWER, 'run_lower'));
+        } else if (c.name === 'death') {
+          reg('death', this.buildClipFromJson(c), true, 1.0, true);
+        } else if (c.name === 'rifle_idle') {
+          reg('idle_lower', this.buildClipFromJson(c, LOWER, 'idle_lower'));
+          reg('rifle_idle_upper', this.buildClipFromJson(c, UPPER, 'rifle_idle_upper'));
+        } else if (c.name === 'gunplay') {
+          reg('gunplay_upper', this.buildClipFromJson(c, UPPER, 'gunplay_upper'), false, 1.2);
+        } else if (c.name === 'gunplay_rapid') {
+          reg('gunplay_rapid_upper', this.buildClipFromJson(c, UPPER, 'gunplay_rapid_upper'), false, 1.0);
+        } else if (c.name === 'draw_gun') {
+          reg('draw_gun_upper', this.buildClipFromJson(c, UPPER, 'draw_gun_upper'), true, 2.2, false);
+        }
+      }
+    } catch (err) {
+      console.warn('Gun Mixamo clips skipped:', err);
+    }
+  }
+
+  private playBankAnim(
+    bank: Record<string, THREE.AnimationAction>,
+    curName: string,
+    nextName: string,
+    fadeSec = 0.16,
+    forceRestart = false
+  ): string {
+    const next = bank[nextName];
+    if (!next) return curName;
+    if (curName === nextName && !forceRestart) return curName;
+    const prev = curName ? bank[curName] : undefined;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next && fadeSec > 0) {
+      prev.crossFadeTo(next, fadeSec, false);
+    }
+    return nextName;
+  }
+
+  private resetFromMixamoMode() {
+    this.swordMixer?.stopAllAction();
+    this.activeMixamoMode = 'none';
+    this.activeSwordAnim = '';
+    this.activeGunAnim = '';
+    this.activeLowerAnim = '';
+    this.activeUpperAnim = '';
+    this.rootPelvis.position.set(0, 0.88, 0);
+    for (const obj of [
+      this.rootPelvis,
+      this.torsoBone,
+      this.headBone,
+      this.leftShoulder,
+      this.leftElbow,
+      this.rightShoulder,
+      this.rightElbow,
+      this.rightHandMount,
+      this.leftHip,
+      this.leftKnee,
+      this.rightHip,
+      this.rightKnee
+    ]) {
+      obj.quaternion.identity();
     }
   }
 
@@ -378,6 +558,101 @@ export class AnimatedSoldierRig {
     const targetSprint = isMoving && state.isSprinting && fwdSpeed > 1.0 && !state.isAiming ? 1 : 0;
     this.moveBlend += (targetMove - this.moveBlend) * Math.min(delta * 10, 1);
     this.sprintBlend += (targetSprint - this.sprintBlend) * Math.min(delta * 8, 1);
+
+    const isFirearm = state.grip === 'smg' || state.grip === 'shotgun' || state.grip === 'rifle' || state.grip === 'pistol';
+    const isUnarmedRun =
+      (state.grip === 'none' || state.grip === 'food') &&
+      isMoving &&
+      state.isGrounded &&
+      !state.isCrouching &&
+      state.attackProgress <= 0 &&
+      Boolean(this.gunActions.unarmed_run);
+
+    // 1. Mixamo Sword state machine
+    if (state.grip === 'sword' && this.swordMixer && Object.keys(this.swordActions).length > 0) {
+      if (this.activeMixamoMode !== 'sword') this.resetFromMixamoMode();
+      this.activeMixamoMode = 'sword';
+      const newAttackTriggered =
+        state.attackNonce !== undefined && state.attackNonce !== this.lastAttackNonce && state.attackProgress > 0;
+      if (state.attackNonce !== undefined) this.lastAttackNonce = state.attackNonce;
+
+      let clipName = 'idle';
+      if (state.attackProgress > 0) {
+        clipName = state.isJumpAttack ? 'jump_attack' : 'slash';
+      } else if (trueJumpAir || !state.isGrounded) {
+        clipName = 'jump';
+      } else if (isMoving) {
+        clipName = 'run';
+      }
+
+      this.activeSwordAnim = this.playBankAnim(
+        this.swordActions,
+        this.activeSwordAnim,
+        clipName,
+        clipName === 'jump_attack' || clipName === 'slash' ? 0.08 : 0.16,
+        newAttackTriggered
+      );
+      if (clipName === 'run' && this.swordActions.run) {
+        this.swordActions.run.timeScale = state.isSprinting ? 1.32 : 0.95;
+      }
+      this.swordMixer.update(delta);
+      return;
+    }
+
+    // 2. Mixamo Rifle / Gun Holding, Aiming, Firing & Drawing state machine (disjoint upper + lower tracks)
+    if (isFirearm && !state.isReloading && !state.isCrouching && this.swordMixer && Object.keys(this.gunActions).length > 0) {
+      if (this.activeMixamoMode !== 'gun') this.resetFromMixamoMode();
+      this.activeMixamoMode = 'gun';
+
+      const newDraw = state.drawNonce !== undefined && state.drawNonce !== this.lastDrawNonce && Boolean(state.isDrawing);
+      if (state.drawNonce !== undefined) this.lastDrawNonce = state.drawNonce;
+
+      const lowerClip = isMoving ? 'run_lower' : 'idle_lower';
+      this.activeLowerAnim = this.playBankAnim(this.gunActions, this.activeLowerAnim, lowerClip, 0.16);
+      if (lowerClip === 'run_lower' && this.gunActions.run_lower) {
+        this.gunActions.run_lower.timeScale = Math.max(0.75, Math.min(1.45, state.speed / 4.8));
+      }
+
+      const shooting = Boolean(state.isFiring) || state.attackProgress > 0;
+      let upperClip = 'rifle_idle_upper';
+      if (shooting || state.isAiming) {
+        upperClip = state.grip === 'smg' || state.grip === 'rifle' ? 'gunplay_rapid_upper' : 'gunplay_upper';
+      } else if (state.isDrawing && (newDraw || this.activeUpperAnim === 'draw_gun_upper')) {
+        upperClip = 'draw_gun_upper';
+      }
+
+      this.activeUpperAnim = this.playBankAnim(
+        this.gunActions,
+        this.activeUpperAnim,
+        upperClip,
+        upperClip === 'draw_gun_upper' ? 0.08 : 0.14,
+        newDraw
+      );
+      if (upperClip === 'gunplay_rapid_upper' || upperClip === 'gunplay_upper') {
+        const act = this.gunActions[upperClip];
+        if (act) act.timeScale = !shooting && state.isAiming ? 0.05 : (upperClip === 'gunplay_upper' ? 1.35 : 1.0);
+      }
+
+      this.activeGunAnim = `${this.activeLowerAnim}+${this.activeUpperAnim}`;
+      this.swordMixer.update(delta);
+      return;
+    }
+
+    // 3. Mixamo Unarmed Run Forward
+    if (isUnarmedRun && this.swordMixer) {
+      if (this.activeMixamoMode !== 'unarmed') this.resetFromMixamoMode();
+      this.activeMixamoMode = 'unarmed';
+      this.activeGunAnim = this.playBankAnim(this.gunActions, this.activeGunAnim, 'unarmed_run', 0.16);
+      if (this.gunActions.unarmed_run) {
+        this.gunActions.unarmed_run.timeScale = Math.max(0.75, Math.min(1.45, state.speed / 5.0));
+      }
+      this.swordMixer.update(delta);
+      return;
+    }
+
+    if (this.activeMixamoMode !== 'none') {
+      this.resetFromMixamoMode();
+    }
 
     // 1. LOWER BODY (Anatomical Swing/Stance Gait + Hip/Shoulder Counter-Rotation)
     const idleSway = Math.sin(this.idlePhase * 0.8);

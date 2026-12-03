@@ -114,6 +114,13 @@ export class PlayerController {
   private muzzleFlashTimer = 0;
   private equippedSyncId = '';
   private swordComboStep = 0;
+  private activeAttackIsJump = false;
+  private pendingJumpAttackStrike = false;
+  private jumpAttackLungeVel = new THREE.Vector3();
+  private attackNonce = 0;
+  private drawTimer = 0;
+  private drawNonce = 0;
+  private didInitialWeaponSync = false;
 
   // Active FX & Projectiles
   private tracers: TracerEffect[] = [];
@@ -227,6 +234,21 @@ export class PlayerController {
     const syncKey = item ? `${this.inventory.activeSlot}:${item.templateId}:${item.kind}` : `empty:${this.inventory.activeSlot}`;
     if (syncKey === this.equippedSyncId && this.fpvItemMount.children.length > 0) return;
     this.equippedSyncId = syncKey;
+    // Cancel any leftover swing/throw timer on weapon swap so the draw animation plays cleanly
+    this.actionTimer = 0;
+    this.activeAttackIsJump = false;
+    this.pendingJumpAttackStrike = false;
+    this.jumpAttackLungeVel.set(0, 0, 0);
+    const isGunEquip = Boolean(
+      item && (item.grip === 'smg' || item.grip === 'shotgun' || item.grip === 'rifle' || item.grip === 'pistol')
+    );
+    if (this.didInitialWeaponSync && isGunEquip) {
+      this.drawNonce++;
+      this.drawTimer = 0.68;
+    } else if (!isGunEquip) {
+      this.drawTimer = 0;
+    }
+    this.didInitialWeaponSync = true;
 
     while (this.fpvItemMount.children.length > 0) {
       this.fpvItemMount.remove(this.fpvItemMount.children[0]);
@@ -359,6 +381,15 @@ export class PlayerController {
       if (e.code === 'Space') {
         e.preventDefault();
         (document.activeElement as HTMLElement | null)?.blur?.();
+        // Upgrade a just-started sword swing (<200ms) into an aerial Jump Attack if Space is pressed together with LMB
+        if (
+          this.inventory?.activeTemplate?.id === 'fantasy_sword' &&
+          this.actionTimer > 0 &&
+          !this.activeAttackIsJump &&
+          this.actionDuration - this.actionTimer <= 0.2
+        ) {
+          this.startSwordJumpAttackLeap();
+        }
       } else if (e.code === 'KeyO') {
         this.controlsSettings?.toggleSettingsPanel();
       } else if (e.code === 'KeyM') {
@@ -481,16 +512,25 @@ export class PlayerController {
       );
     } else if (item.kind === 'melee') {
       const isSword = tpl.id === 'fantasy_sword';
-      this.fireCooldown = isSword ? 0.48 : 0.42;
-      this.actionDuration = isSword ? 0.44 : 0.36;
-      this.actionTimer = this.actionDuration;
-      if (isSword) {
-        this.swordComboStep = (this.swordComboStep + 1) % 2;
-        this.soldierRig.swordSlashParity = this.swordComboStep;
+      this.attackNonce++;
+      if (isSword && (!this.isGrounded || Boolean(this.keys['Space']) || this.justJumpedTimer > 0)) {
+        this.inventory.energy = Math.max(0, this.inventory.energy - 0.8);
+        this.startSwordJumpAttackLeap();
+        this.playProceduralTone('sword');
+      } else {
+        this.activeAttackIsJump = false;
+        this.pendingJumpAttackStrike = false;
+        this.fireCooldown = isSword ? 0.62 : 0.42;
+        this.actionDuration = isSword ? 0.92 : 0.36;
+        this.actionTimer = this.actionDuration;
+        if (isSword) {
+          this.swordComboStep = (this.swordComboStep + 1) % 2;
+          this.soldierRig.swordSlashParity = this.swordComboStep;
+        }
+        this.inventory.energy = Math.max(0, this.inventory.energy - (isSword ? 0.45 : 0.3));
+        this.performMeleeStrike(false);
+        this.playProceduralTone(isSword ? 'sword' : 'knife');
       }
-      this.inventory.energy = Math.max(0, this.inventory.energy - (isSword ? 0.45 : 0.3));
-      this.performMeleeStrike();
-      this.playProceduralTone(isSword ? 'sword' : 'knife');
     } else if (item.kind === 'grenade') {
       if (this.pendingGrenadeThrow) return;
       this.fireCooldown = 0.65;
@@ -608,17 +648,41 @@ export class PlayerController {
     }
   }
 
-  private performMeleeStrike() {
+  private startSwordJumpAttackLeap() {
+    this.activeAttackIsJump = true;
+    this.pendingJumpAttackStrike = true;
+    this.fireCooldown = 1.0;
+    this.actionDuration = 1.36;
+    this.actionTimer = 1.36;
+    if (this.isGrounded) {
+      this.velocity.y = 7.6;
+      this.isGrounded = false;
+      this.justJumpedTimer = 0.28;
+    } else {
+      this.velocity.y = Math.max(this.velocity.y, 2.2);
+    }
+    const fwdXZ = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this.jumpAttackLungeVel.copy(fwdXZ).multiplyScalar(6.4);
+  }
+
+  private performMeleeStrike(isJumpAttack = false) {
     const tpl = this.inventory?.activeTemplate;
     const isSword = tpl?.id === 'fantasy_sword';
-    const range = isSword ? 3.3 : 2.5;
+    const range = isJumpAttack ? 4.4 : isSword ? 3.4 : 2.5;
+    const baseDmg = tpl?.damage ?? 35;
+    const dmg = isJumpAttack ? Math.round(baseDmg * 1.75) : baseDmg;
+    const minDot = isJumpAttack ? -0.55 : 0.45;
     const dir = this.getLookDirection();
     const origin = this.position.clone().add(new THREE.Vector3(0, this.isCrouching ? 1.0 : 1.4, 0));
-    const hitZombie = this.zombieManager?.applyMeleeDamage(origin, dir, range, tpl?.damage ?? 35, isSword);
+    const hitZombie = this.zombieManager?.applyMeleeDamage(origin, dir, range, dmg, isSword, minDot);
     if (hitZombie) {
-      this.spawnImpactSpark(origin.clone().addScaledVector(dir, isSword ? 1.8 : 1.4), isSword ? 0x74b9ff : 0xd63031);
+      this.spawnImpactSpark(origin.clone().addScaledVector(dir, isJumpAttack ? 2.2 : isSword ? 1.8 : 1.4), isSword ? 0x74b9ff : 0xd63031);
     }
-    const hit = this.collision.raycastWorld(origin, dir, isSword ? 2.7 : 2.2);
+    if (isJumpAttack) {
+      this.screenShake = Math.max(this.screenShake, 0.22);
+      this.spawnImpactSpark(this.position.clone().addScaledVector(dir, 1.8).setY(this.position.y + 0.15), 0x74b9ff);
+    }
+    const hit = this.collision.raycastWorld(origin, dir, isSword ? 2.8 : 2.2);
     if (hit) {
       this.spawnImpactSpark(hit.point, 0xdfe6e9);
     }
@@ -801,17 +865,31 @@ export class PlayerController {
 
   private updateCombatAndProjectiles(delta: number) {
     if (this.fireCooldown > 0) this.fireCooldown -= delta;
+    if (this.drawTimer > 0) this.drawTimer = Math.max(0, this.drawTimer - Math.min(delta, 0.06));
     if (this.reloadSystem) {
       this.reloadSnapshot = this.reloadSystem.update(delta);
     }
     if (this.actionTimer > 0) {
       this.actionTimer -= delta;
+      if (this.pendingJumpAttackStrike) {
+        const prog = 1 - Math.max(0, this.actionTimer) / Math.max(0.05, this.actionDuration);
+        if (prog >= 0.44 || (this.isGrounded && prog >= 0.22)) {
+          this.pendingJumpAttackStrike = false;
+          this.performMeleeStrike(true);
+          this.playProceduralTone('sword');
+        }
+      }
       if (this.pendingGrenadeThrow && !this.grenadeThrownInSwing && this.actionTimer <= this.actionDuration * 0.45) {
         this.grenadeThrownInSwing = true;
         this.pendingGrenadeThrow = false;
         this.launchGrenadeFromHand();
       }
-      if (this.actionTimer < 0) this.actionTimer = 0;
+      if (this.actionTimer < 0) {
+        this.actionTimer = 0;
+        this.activeAttackIsJump = false;
+      }
+    } else if (this.activeAttackIsJump) {
+      this.activeAttackIsJump = false;
     }
 
     if (this.muzzleFlashTimer > 0) {
@@ -1181,11 +1259,16 @@ export class PlayerController {
 
     if (inputDirection.lengthSq() > 0.01) {
       inputDirection.normalize();
-      this.velocity.x = inputDirection.x * moveSpeed;
-      this.velocity.z = inputDirection.z * moveSpeed;
+      this.velocity.x = inputDirection.x * moveSpeed + this.jumpAttackLungeVel.x;
+      this.velocity.z = inputDirection.z * moveSpeed + this.jumpAttackLungeVel.z;
     } else {
-      this.velocity.x *= 0.6;
-      this.velocity.z *= 0.6;
+      this.velocity.x = this.velocity.x * 0.6 + this.jumpAttackLungeVel.x;
+      this.velocity.z = this.velocity.z * 0.6 + this.jumpAttackLungeVel.z;
+    }
+    if (this.jumpAttackLungeVel.lengthSq() > 0.01) {
+      this.jumpAttackLungeVel.multiplyScalar(Math.pow(0.04, delta));
+    } else {
+      this.jumpAttackLungeVel.set(0, 0, 0);
     }
 
     if (this.justJumpedTimer > 0) this.justJumpedTimer -= delta;
@@ -1342,6 +1425,7 @@ export class PlayerController {
     const normFwd = axisNorm > 1e-3 ? fwdAxis / Math.max(1, axisNorm) : 0;
     const normStrafe = axisNorm > 1e-3 ? strafeAxis / Math.max(1, axisNorm) : 0;
 
+    const isGunGrip = grip === 'smg' || grip === 'shotgun' || grip === 'rifle' || grip === 'pistol';
     this.soldierRig.animate(delta, {
       speed: horizontalSpeed,
       forwardSpeed: horizontalSpeed * normFwd,
@@ -1354,7 +1438,12 @@ export class PlayerController {
       flashlightOn: this.flashlightOn,
       grip,
       isAiming: this.isAiming,
+      isFiring: this.isLeftMouseDown && isGunGrip && !this.reloadSnapshot.isReloading,
+      isDrawing: this.drawTimer > 0,
+      drawNonce: this.drawNonce,
       attackProgress: actionProgress,
+      isJumpAttack: this.activeAttackIsJump,
+      attackNonce: this.attackNonce,
       isReloading: this.reloadSnapshot.isReloading,
       reloadProgress: this.reloadSnapshot.progress,
       pitch: this.pitch,
@@ -1443,7 +1532,34 @@ export class PlayerController {
         py -= 0.02 * (1 - k);
       }
     } else if (actionProgress > 0) {
-      if (grip === 'sword') {
+      if (grip === 'sword' && this.activeAttackIsJump) {
+        const ease = (x: number) => x * x * (3 - 2 * x);
+        if (actionProgress < 0.36) {
+          const u = ease(actionProgress / 0.36);
+          px -= 0.14 * u;
+          py += 0.22 * u;
+          pz += 0.08 * u;
+          rx += 0.62 * u;
+          ry += 0.28 * u;
+          rz -= 0.18 * u;
+        } else if (actionProgress < 0.62) {
+          const s = ease((actionProgress - 0.36) / 0.26);
+          px += -0.14 - 0.10 * s;
+          py += 0.22 - 0.42 * s;
+          pz += 0.08 - 0.30 * s;
+          rx += 0.62 - 1.65 * s;
+          ry += 0.28 + 0.12 * s;
+          rz += -0.18 + 0.28 * s;
+        } else {
+          const r = ease((actionProgress - 0.62) / 0.38);
+          px += -0.24 * (1 - r);
+          py += -0.20 * (1 - r);
+          pz += -0.22 * (1 - r);
+          rx += -1.03 * (1 - r);
+          ry += 0.40 * (1 - r);
+          rz += 0.10 * (1 - r);
+        }
+      } else if (grip === 'sword') {
         const reverse = this.swordComboStep % 2 === 1;
         const ease = (x: number) => x * x * (3 - 2 * x);
         if (actionProgress < 0.20) {

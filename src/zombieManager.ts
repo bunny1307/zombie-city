@@ -4,6 +4,7 @@ import { SpatialCollisionSystem } from './collision.ts';
 import { PlayerController } from './player.ts';
 import { InventorySystem } from './inventory.ts';
 import { ModelLoader } from './modelLoader.ts';
+import { rigCitizenPrototype, loadZombieMixamoClips } from './citizenRig.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import { SCHOOL_POS } from './buildings/school.ts';
 import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
@@ -135,6 +136,8 @@ export class ZombieEntity {
   private demonAttackParity = 0;
   private demonSpellCooldown = 3.0;
   private deathAnimStopped = false;
+  chosenDeathAnim = '';
+  private protectorAttackLock = 0;
 
   constructor(
     role: ZombieRole,
@@ -188,9 +191,27 @@ export class ZombieEntity {
         }
         this.playAnim('hover', 0);
       } else {
-        const action = this.mixer.clipAction(anims[0]);
-        action.timeScale = 0.85 + Math.random() * 0.35;
-        action.play();
+        for (const clip of anims) {
+          const act = this.mixer.clipAction(clip);
+          if (clip.name === 'death1' || clip.name === 'death2' || clip.name === 'attack') {
+            act.setLoop(THREE.LoopOnce, 1);
+            act.clampWhenFinished = true;
+            if (clip.name === 'attack') act.timeScale = 1.65;
+          } else {
+            act.setLoop(THREE.LoopRepeat, Infinity);
+            if (clip.name === 'walk') act.timeScale = 0.9 + Math.random() * 0.25;
+            else if (clip.name === 'run') act.timeScale = 1.05 + Math.random() * 0.15;
+          }
+          this.animActions[clip.name] = act;
+        }
+        if (this.animActions['walk']) {
+          this.playAnim('walk', 0);
+          this.animActions['walk'].time = Math.random() * (this.animActions['walk'].getClip().duration || 1);
+        } else {
+          const action = this.mixer.clipAction(anims[0]);
+          action.timeScale = 0.85 + Math.random() * 0.35;
+          action.play();
+        }
       }
     }
 
@@ -435,6 +456,13 @@ export class ZombieEntity {
       this.deathFallElapsed = 0;
       if (this.healthBarMesh) this.healthBarMesh.visible = false;
       this.isChasing = false;
+      const deathChoices = ['death1', 'death2'].filter((n) => Boolean(this.animActions[n]));
+      if (deathChoices.length > 0) {
+        this.chosenDeathAnim = deathChoices[Math.floor(Math.random() * deathChoices.length)];
+        this.modelRoot.position.y = 0;
+        this.modelRoot.rotation.set(0, 0, 0);
+        this.playAnim(this.chosenDeathAnim, 0.12, true);
+      }
       return true;
     }
     return false;
@@ -570,13 +598,22 @@ export class ZombieEntity {
     }
 
     if (this.isDead) {
+      this.corpseTimer = Math.max(0, this.corpseTimer - delta);
+      if (this.healthBarMesh) this.healthBarMesh.visible = false;
+      if (this.chosenDeathAnim && this.mixer) {
+        // Play Mixamo dying animation smoothly to its clamped resting floor frame
+        if (this.deathFallElapsed < 3.6) {
+          this.deathFallElapsed += delta;
+          this.mixer.update(delta);
+        }
+        this.mesh.position.y = this.position.y;
+        return;
+      }
       if (this.mixer && !this.deathAnimStopped) {
         this.mixer.stopAllAction();
         this.deathAnimStopped = true;
       }
       this.deathFallElapsed = Math.min(1.5, this.deathFallElapsed + delta);
-      this.corpseTimer = Math.max(0, this.corpseTimer - delta);
-      if (this.healthBarMesh) this.healthBarMesh.visible = false;
       this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, -Math.PI / 2, delta * 6);
       this.mesh.position.y = this.position.y + Math.min(0.08, this.deathFallElapsed * 0.06);
       return;
@@ -719,6 +756,10 @@ export class ZombieEntity {
           onMeleeHit(this.meleeDamage, false);
           this.attackCooldown = 1.25;
           this.lungeTimer = 0.22;
+          if (this.role === 'protector' && this.animActions['attack']) {
+            this.playAnim('attack', 0.10, true);
+            this.protectorAttackLock = 1.05;
+          }
         }
       }
     } else {
@@ -774,17 +815,35 @@ export class ZombieEntity {
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
 
-    // Shamble & combat animation on modelRoot
+    // Drive Mixamo skeletal walk/run/punch clips for Protectors & Citizens
+    if (this.role === 'protector' || this.role === 'citizen') {
+      if (this.protectorAttackLock > 0) {
+        this.protectorAttackLock = Math.max(0, this.protectorAttackLock - delta);
+      } else if (shouldChase && moving && this.animActions['run']) {
+        this.playAnim('run', 0.16);
+      } else if (this.animActions['walk']) {
+        this.playAnim('walk', 0.20);
+        this.animActions['walk'].timeScale = shouldChase ? 1.55 : 1.0;
+      }
+    }
+
+    // Shamble & combat animation on modelRoot (procedural wobble only if no Mixamo clips exist)
     if (this.flinchTimer > 0) this.flinchTimer -= delta;
     if (this.lungeTimer > 0) this.lungeTimer -= delta;
 
-    const bob = moving ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0;
-    const sway = moving ? Math.sin(this.walkCycle) * 0.08 : Math.sin(performance.now() * 0.002) * 0.02;
-    const pitch = this.flinchTimer > 0 ? -0.22 : this.lungeTimer > 0 ? 0.28 : (moving ? 0.08 : 0);
-
-    this.modelRoot.position.y = bob;
-    this.modelRoot.rotation.z = sway;
-    this.modelRoot.rotation.x = pitch;
+    const hasClipSet = Object.keys(this.animActions).length > 0;
+    if (!hasClipSet) {
+      const bob = moving ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0;
+      const sway = moving ? Math.sin(this.walkCycle) * 0.08 : Math.sin(performance.now() * 0.002) * 0.02;
+      const pitch = this.flinchTimer > 0 ? -0.22 : this.lungeTimer > 0 ? 0.28 : (moving ? 0.08 : 0);
+      this.modelRoot.position.y = bob;
+      this.modelRoot.rotation.z = sway;
+      this.modelRoot.rotation.x = pitch;
+    } else {
+      this.modelRoot.position.y = 0;
+      this.modelRoot.rotation.z = 0;
+      this.modelRoot.rotation.x = this.flinchTimer > 0 ? -0.08 : 0;
+    }
     if (this.mixer && dist < 55) {
       this.mixer.update(delta);
     }
@@ -819,6 +878,7 @@ export class ZombieManager {
   private flameBallProto: THREE.Object3D | null = null;
   private demonAnims: THREE.AnimationClip[] = [];
   private protectorAnims: THREE.AnimationClip[] = [];
+  private citizenAnims: THREE.AnimationClip[] = [];
   private lastDemonPos: THREE.Vector3 | null = null;
   private enemyGrenades: EnemyGrenade[] = [];
   private bannerEl: HTMLElement | null = null;
@@ -1110,21 +1170,24 @@ export class ZombieManager {
   }
 
   async initHorde() {
-    const [citRes, demRes, protRes, flameRes] = await Promise.all([
-      this.modelLoader.loadById('zombie_base'),
+    const [citRes, demRes, protRes, flameRes, protClips, citClips] = await Promise.all([
+      this.modelLoader.loadRaw('zombie_base'),
       this.modelLoader.loadById('demon_zombie'),
       this.modelLoader.loadById('demon_protector'),
-      this.modelLoader.loadById('vfx_flame_ball')
+      this.modelLoader.loadById('vfx_flame_ball'),
+      loadZombieMixamoClips('/models/characters/protector_anims.json'),
+      loadZombieMixamoClips('/models/characters/citizen_anims.json')
     ]);
     if (!citRes) {
       console.error('Failed to load zombie_base (/models/characters/zombie.glb)');
       return;
     }
-    this.zombieProto = citRes.object;
-    this.demonProto = demRes?.object ?? citRes.object;
+    this.zombieProto = rigCitizenPrototype(citRes.object);
+    this.demonProto = demRes?.object ?? this.zombieProto;
     this.demonAnims = demRes?.animations ?? [];
-    this.protectorProto = protRes?.object ?? citRes.object;
-    this.protectorAnims = protRes?.animations ?? [];
+    this.protectorProto = protRes?.object ?? this.zombieProto;
+    this.protectorAnims = protClips.length > 0 ? protClips : (protRes?.animations ?? []);
+    this.citizenAnims = citClips;
     this.flameBallProto = flameRes?.object ?? null;
     this.initialPlayerPos.copy(this.player.position);
 
@@ -1154,7 +1217,7 @@ export class ZombieManager {
         }
       }
       const finalPos = pos ?? this.findSafeGroundPos(18, 48, 0.45, 1.75);
-      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none');
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none', this.citizenAnims);
       this.scene.add(citizen.mesh);
       this.zombies.push(citizen);
       this.spawnedCitizenTotal++;
@@ -1191,7 +1254,7 @@ export class ZombieManager {
         }
       }
       const finalPos = chosen ?? this.findSafeGroundPos(52, 170, 0.45, 1.75);
-      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none');
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none', this.citizenAnims);
       this.scene.add(citizen.mesh);
       this.zombies.push(citizen);
       this.spawnedCitizenTotal++;
@@ -1569,17 +1632,20 @@ export class ZombieManager {
     lookDir: THREE.Vector3,
     range: number,
     damage: number,
-    isSword = false
+    isSword = false,
+    minDot = 0.45
   ): boolean {
     let hitAny = false;
     const src = isSword ? 'sword' : 'knife';
     for (const z of this.zombies) {
       if (z.isDead) continue;
       const toZ = z.position.clone().sub(playerPos);
-      if (toZ.length() <= range) {
+      const horizDist = Math.hypot(toZ.x, toZ.z);
+      const vertDist = Math.abs(z.position.y + 0.9 - playerPos.y);
+      if (horizDist <= range && vertDist <= 3.2) {
         toZ.y = 0;
-        toZ.normalize();
-        if (lookDir.dot(toZ) > 0.45) {
+        if (horizDist > 0.001) toZ.divideScalar(horizDist);
+        if (horizDist <= 1.2 || lookDir.dot(toZ) > minDot) {
           hitAny = true;
           if (z.role === 'demon' && !isSword) {
             z.takeDamage(damage, src);
