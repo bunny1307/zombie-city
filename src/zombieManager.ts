@@ -558,7 +558,7 @@ export class ZombieEntity {
           const blocked = this.moveWithCollision(dx, dz, collision);
           if (blocked) this.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI * 0.55 + Math.random() * 0.6);
         }
-      } else if (Math.abs(this.position.x + dx) > 206 || Math.abs(this.position.z + dz) > 206) {
+      } else if (Math.abs(this.position.x + dx) > 176 || Math.abs(this.position.z + dz) > 176) {
         this.yaw += Math.PI * 0.75;
       } else {
         const blocked = this.moveWithCollision(dx, dz, collision);
@@ -768,7 +768,7 @@ export class ZombieManager {
         const r = minDist + Math.random() * (maxDist - minDist);
         const x = center.x + Math.cos(angle) * r;
         const z = center.z + Math.sin(angle) * r;
-        if (Math.abs(x) > 205 || Math.abs(z) > 205) continue;
+        if (Math.abs(x) > 172 || Math.abs(z) > 172) continue;
         if (this.isSpawnClear(x, z, 0.45, 1.75, true)) {
           const y = this.collision.findGroundHeightBelow(new THREE.Vector3(x, 0.6, z), 0.45, 1.2) ?? 0.25;
           pos = new THREE.Vector3(x, y, z);
@@ -785,10 +785,10 @@ export class ZombieManager {
 
   private spawnRemainingCitizensEvenly(count: number) {
     if (!this.zombieProto) return;
-    // Stratified 9x8 grid across [-198, +198] so the remaining 70 citizens distribute evenly across full map
+    // Stratified 9x8 grid across [-170, +170] so all 70 remaining citizens stay strictly inside the populated map
     const cols = 9;
     const rows = 8;
-    const span = 392;
+    const span = 340;
     const cellW = span / cols;
     const cellH = span / rows;
     const indices: number[] = [];
@@ -804,15 +804,15 @@ export class ZombieManager {
       const gx = cellIdx % cols;
       const gz = Math.floor(cellIdx / cols);
       for (let attempt = 0; attempt < 24; attempt++) {
-        const x = -196 + (gx + Math.random()) * cellW;
-        const z = -196 + (gz + Math.random()) * cellH;
+        const x = -170 + (gx + Math.random()) * cellW;
+        const z = -170 + (gz + Math.random()) * cellH;
         if (this.isSpawnClear(x, z, 0.45, 1.75, true)) {
           const y = this.collision.findGroundHeightBelow(new THREE.Vector3(x, 0.6, z), 0.45, 1.2) ?? 0.25;
           chosen = new THREE.Vector3(x, y, z);
           break;
         }
       }
-      const finalPos = chosen ?? this.findSafeGroundPos(52, 198, 0.45, 1.75);
+      const finalPos = chosen ?? this.findSafeGroundPos(52, 170, 0.45, 1.75);
       const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none');
       this.scene.add(citizen.mesh);
       this.zombies.push(citizen);
@@ -834,20 +834,20 @@ export class ZombieManager {
 
   private pickDistinctDemonSpawn(): THREE.Vector3 {
     for (let attempt = 0; attempt < 120; attempt++) {
-      // Sample randomly across ENTIRE map [-198..198], explicitly favoring outer city fields as well as city blocks
-      const preferOuter = attempt < 70 && Math.random() < 0.6;
+      // Sample randomly inside populated map bounds [-168..+168], including city blocks & inner outskirts
+      const preferOuter = attempt < 70 && Math.random() < 0.55;
       const x = preferOuter
-        ? (Math.random() > 0.5 ? 1 : -1) * (145 + Math.random() * 52)
-        : (Math.random() * 2 - 1) * 195;
-      const z = (Math.random() * 2 - 1) * 195;
-      if (Math.abs(x) > 198 || Math.abs(z) > 198) continue;
-      if (this.lastDemonPos && Math.hypot(x - this.lastDemonPos.x, z - this.lastDemonPos.z) < 65) continue;
+        ? (Math.random() > 0.5 ? 1 : -1) * (135 + Math.random() * 32)
+        : (Math.random() * 2 - 1) * 168;
+      const z = (Math.random() * 2 - 1) * 168;
+      if (Math.abs(x) > 170 || Math.abs(z) > 170) continue;
+      if (this.lastDemonPos && Math.hypot(x - this.lastDemonPos.x, z - this.lastDemonPos.z) < 60) continue;
       if (this.player.position && Math.hypot(x - this.player.position.x, z - this.player.position.z) < 42) continue;
       if (this.isRuinFootprintClear(x, z)) {
         return new THREE.Vector3(x, 0.2, z);
       }
     }
-    return new THREE.Vector3(165, 0.2, 165);
+    return new THREE.Vector3(140, 0.2, 115);
   }
 
   private clearRuinAndStrings() {
