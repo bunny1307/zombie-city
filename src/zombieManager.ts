@@ -9,7 +9,7 @@ import { SCHOOL_POS } from './buildings/school.ts';
 import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
 
 export type ZombieRole = 'citizen' | 'protector' | 'demon';
-export type EnemyWeaponType = 'none' | 'pistol_rifle' | 'smg_pistol' | 'grenade';
+export type EnemyWeaponType = 'none' | 'pistol_rifle' | 'smg_pistol' | 'grenade' | 'demon_spell';
 
 export interface ZombieRaycastHit {
   zombie: ZombieEntity;
@@ -58,6 +58,8 @@ interface EnemyGrenade {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   fuse: number;
+  isSpell?: boolean;
+  spellDmg?: number;
 }
 
 export class ZombieEntity {
@@ -105,6 +107,18 @@ export class ZombieEntity {
   private hpTexture: THREE.CanvasTexture | null = null;
   private clonedMaterials: THREE.MeshLambertMaterial[] = [];
   private mixer: THREE.AnimationMixer | null = null;
+  private animActions: Record<string, THREE.AnimationAction> = {};
+  activeAnimName = '';
+  hasBrokenFree = false;
+  private demonCombatState: 'hover' | 'chase' | 'attack' = 'hover';
+  private demonAttackTimer = 0;
+  private demonAttackDuration = 1.05;
+  private demonAttackHitTime = 0.42;
+  private demonAttackDealt = false;
+  private demonAttackKind: 'attack1' | 'attack2' = 'attack1';
+  private demonAttackParity = 0;
+  private demonSpellCooldown = 3.0;
+  private deathAnimStopped = false;
 
   constructor(
     role: ZombieRole,
@@ -143,16 +157,32 @@ export class ZombieEntity {
 
     if (anims.length > 0) {
       this.mixer = new THREE.AnimationMixer(innerModel);
-      const action = this.mixer.clipAction(anims[0]);
-      action.timeScale = 0.85 + Math.random() * 0.35;
-      action.play();
+      if (role === 'demon') {
+        for (const clip of anims) {
+          const act = this.mixer.clipAction(clip);
+          if (clip.name === 'attack1' || clip.name === 'attack2') {
+            act.setLoop(THREE.LoopOnce, 1);
+            act.clampWhenFinished = true;
+            if (clip.name === 'attack2') act.timeScale = 1.75;
+          } else {
+            act.setLoop(THREE.LoopRepeat, Infinity);
+            if (clip.name === 'run') act.timeScale = 1.15;
+          }
+          this.animActions[clip.name] = act;
+        }
+        this.playAnim('hover', 0);
+      } else {
+        const action = this.mixer.clipAction(anims[0]);
+        action.timeScale = 0.85 + Math.random() * 0.35;
+        action.play();
+      }
     }
 
     // Share prototype materials across all zombies so GPU batches/state stay tiny (cloned lazily only if setBodyColor is called)
     this.mesh.add(this.modelRoot);
 
-    // Attach visible weapon prop if armed
-    if (weaponType !== 'none') {
+    // Attach visible weapon prop if armed (Demons use Mixamo spell casting/claws rather than firearm box props)
+    if (weaponType !== 'none' && role !== 'demon') {
       const gunColor = weaponType === 'grenade' ? 0x2f6b2f : 0x1e272e;
       const gunMesh = new THREE.Mesh(
         weaponType === 'grenade' ? new THREE.SphereGeometry(0.13, 8, 8) : new THREE.BoxGeometry(0.09, 0.12, 0.55),
@@ -175,6 +205,107 @@ export class ZombieEntity {
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.06;
       this.mesh.add(ring);
+    }
+  }
+
+  private playAnim(name: string, fadeSec = 0.18, forceRestart = false) {
+    const next = this.animActions[name];
+    if (!next) return;
+    if (this.activeAnimName === name && !forceRestart) return;
+    const prev = this.activeAnimName ? this.animActions[this.activeAnimName] : undefined;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next && fadeSec > 0) {
+      prev.crossFadeTo(next, fadeSec, false);
+    }
+    this.activeAnimName = name;
+  }
+
+  private startDemonAttack(kind: 'attack1' | 'attack2') {
+    this.demonCombatState = 'attack';
+    this.demonAttackKind = kind;
+    this.demonAttackTimer = 0;
+    this.demonAttackDealt = false;
+    if (kind === 'attack1') {
+      this.demonAttackDuration = 1.05;
+      this.demonAttackHitTime = 0.42;
+    } else {
+      this.demonAttackDuration = 1.85;
+      this.demonAttackHitTime = 0.86;
+    }
+    this.playAnim(kind, 0.15, true);
+  }
+
+  private updateDemonGroundCombat(
+    delta: number,
+    playerPos: THREE.Vector3,
+    toPlayer: THREE.Vector3,
+    dist: number,
+    collision: SpatialCollisionSystem,
+    onMeleeHit: (dmg: number, isDemon: boolean) => void,
+    onRangedFire: (origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) => void
+  ) {
+    const levelScale = Math.pow(1.25, Math.max(0, this.level - 1));
+    const meleeRange = Math.max(2.6, 2.35 * levelScale);
+    this.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+    if (this.attackCooldown > 0) this.attackCooldown -= delta;
+    if (this.demonSpellCooldown > 0) this.demonSpellCooldown -= delta;
+
+    if (this.demonCombatState === 'attack') {
+      this.demonAttackTimer += delta;
+      if (!this.demonAttackDealt && this.demonAttackTimer >= this.demonAttackHitTime) {
+        this.demonAttackDealt = true;
+        if (this.demonAttackKind === 'attack1') {
+          if (dist <= meleeRange + 1.15) {
+            onMeleeHit(this.meleeDamage, true);
+          }
+        } else {
+          const spellOrigin = this.position.clone().add(new THREE.Vector3(0, 1.45 * levelScale, 0));
+          const spellTarget = playerPos.clone().add(new THREE.Vector3(0, 1.1, 0));
+          onRangedFire(spellOrigin, spellTarget, 'demon_spell', this.level);
+          if (dist <= meleeRange + 1.0) {
+            onMeleeHit(Math.round(this.meleeDamage * 0.85), true);
+          }
+          this.demonSpellCooldown = Math.max(3.6, 5.0 - 0.5 * (this.level - 3));
+        }
+      }
+      if (this.demonAttackTimer >= this.demonAttackDuration) {
+        this.demonCombatState = 'chase';
+        this.attackCooldown = 0.75;
+        this.playAnim('run', 0.22);
+      }
+    } else {
+      this.playAnim('run', 0.2);
+      if (dist <= meleeRange && this.attackCooldown <= 0) {
+        const useSpell = this.demonAttackParity % 2 === 1;
+        this.demonAttackParity++;
+        this.startDemonAttack(useSpell ? 'attack2' : 'attack1');
+      } else if (dist > meleeRange + 1.8 && dist <= 28 && this.demonSpellCooldown <= 0) {
+        this.startDemonAttack('attack2');
+      } else if (dist > meleeRange * 0.78) {
+        const chaseSpeed = this.speed * (this.level >= 4 ? 1.18 : 1.06);
+        const moveStep = chaseSpeed * delta;
+        const blocked = this.moveWithCollision(toPlayer.x * moveStep, toPlayer.z * moveStep, collision);
+        if (blocked) {
+          this.moveWithCollision(-toPlayer.z * moveStep, toPlayer.x * moveStep, collision);
+        }
+      }
+    }
+
+    const floorH = collision.findGroundHeightBelow(this.position, this.collisionRadius, 1.8);
+    const groundY = floorH !== null ? floorH : collision.getGroundFloorY(this.position.x, this.position.z);
+    if (this.position.y > groundY + 0.05) {
+      this.position.y = Math.max(groundY, this.position.y - delta * 6.5);
+    } else {
+      this.position.y = groundY;
+    }
+    this.mesh.position.copy(this.position);
+    this.mesh.rotation.y = this.yaw;
+    this.modelRoot.position.y = 0;
+    this.modelRoot.rotation.set(0, 0, 0);
+    if (this.mixer) {
+      this.mixer.update(delta);
     }
   }
 
@@ -423,6 +554,10 @@ export class ZombieEntity {
     }
 
     if (this.isDead) {
+      if (this.mixer && !this.deathAnimStopped) {
+        this.mixer.stopAllAction();
+        this.deathAnimStopped = true;
+      }
       this.deathFallElapsed = Math.min(1.5, this.deathFallElapsed + delta);
       this.corpseTimer = Math.max(0, this.corpseTimer - delta);
       if (this.healthBarMesh) this.healthBarMesh.visible = false;
@@ -455,14 +590,30 @@ export class ZombieEntity {
     }
 
     if (this.isFloatingInRuin) {
+      // Levels 3–5 Demon hovers in ruins until player enters aggro radius (or attacks it), then breaks free to charge!
+      const levelScale = Math.pow(1.25, Math.max(0, this.level - 1));
+      const aggroRadius = 22.0 * Math.sqrt(levelScale);
+      if (this.role === 'demon' && this.level >= 3 && (dist <= aggroRadius || this.damageAlertTimer > 0)) {
+        this.isFloatingInRuin = false;
+        this.hasBrokenFree = true;
+        this.demonCombatState = 'chase';
+        this.playAnim('run', 0.22);
+        this.updateDemonGroundCombat(delta, playerPos, toPlayer, dist, collision, onMeleeHit, onRangedFire);
+        return;
+      }
+
+      this.playAnim('hover', 0.2);
       const t = performance.now() * 0.0014;
-      const floatAmp = 0.36 * Math.pow(1.25, Math.max(0, this.level - 1));
+      const floatAmp = 0.36 * levelScale;
       this.position.y = this.baseFloatY + Math.sin(t) * floatAmp;
       this.mesh.position.copy(this.position);
       this.yaw = Math.atan2(toPlayer.x, toPlayer.z);
       this.mesh.rotation.y = this.yaw;
       this.modelRoot.rotation.z = Math.sin(t * 0.7) * 0.04;
       this.modelRoot.rotation.x = Math.cos(t * 0.85) * 0.04;
+      if (this.mixer) {
+        this.mixer.update(delta);
+      }
       if (ruinDiscovered && this.weaponType !== 'none' && dist < 42 && dist > 3.5) {
         this.rangedCooldown -= delta;
         if (this.rangedCooldown <= 0) {
@@ -471,6 +622,11 @@ export class ZombieEntity {
           this.rangedCooldown = this.weaponType === 'grenade' ? 3.2 : 1.1;
         }
       }
+      return;
+    }
+
+    if (this.role === 'demon') {
+      this.updateDemonGroundCombat(delta, playerPos, toPlayer, dist, collision, onMeleeHit, onRangedFire);
       return;
     }
 
@@ -519,9 +675,7 @@ export class ZombieEntity {
       const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
       this.yaw = targetYaw;
 
-      const canAttack = !(this.role === 'demon' && this.meleeDamage === 0 && this.weaponType === 'none');
-
-      // Ranged combat (Level 4 Demon Pistol/Rifle, Level 5 Demon Grenades, Level 5 Armed Protectors SMG/Pistol)
+      // Ranged combat (Armed Protectors SMG/Pistol)
       if (this.weaponType !== 'none' && dist < 38 && dist > 3.5) {
         this.rangedCooldown -= delta;
         if (this.rangedCooldown <= 0) {
@@ -543,10 +697,10 @@ export class ZombieEntity {
         }
         moving = true;
         this.walkCycle += delta * this.speed * 2.6;
-      } else if (canAttack && dist <= 2.1) {
+      } else if (dist <= 2.1) {
         this.attackCooldown -= delta;
         if (this.attackCooldown <= 0) {
-          onMeleeHit(this.meleeDamage, this.role === 'demon');
+          onMeleeHit(this.meleeDamage, false);
           this.attackCooldown = 1.25;
           this.lungeTimer = 0.22;
         }
@@ -646,6 +800,7 @@ export class ZombieManager {
   private zombieProto: THREE.Object3D | null = null;
   private demonProto: THREE.Object3D | null = null;
   private protectorProto: THREE.Object3D | null = null;
+  private demonAnims: THREE.AnimationClip[] = [];
   private protectorAnims: THREE.AnimationClip[] = [];
   private lastDemonPos: THREE.Vector3 | null = null;
   private enemyGrenades: EnemyGrenade[] = [];
@@ -882,6 +1037,7 @@ export class ZombieManager {
     }
     this.zombieProto = citRes.object;
     this.demonProto = demRes?.object ?? citRes.object;
+    this.demonAnims = demRes?.animations ?? [];
     this.protectorProto = protRes?.object ?? citRes.object;
     this.protectorAnims = protRes?.animations ?? [];
     this.initialPlayerPos.copy(this.player.position);
@@ -1211,7 +1367,8 @@ export class ZombieManager {
       cfg.demonHp,
       cfg.demonSpeed,
       cfg.demonMeleeDmg,
-      cfg.demonWeapon
+      cfg.demonWeapon,
+      this.demonAnims
     );
     demon.isFloatingInRuin = true;
     demon.baseFloatY = demonFloatPos.y;
@@ -1364,7 +1521,23 @@ export class ZombieManager {
   }
 
   private handleEnemyRangedFire(origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) {
-    if (weapon === 'grenade') {
+    if (weapon === 'demon_spell') {
+      const orbMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xff2244 })
+      );
+      orbMesh.position.copy(origin);
+      this.scene.add(orbMesh);
+      const vel = target.clone().sub(origin).normalize().multiplyScalar(17.5);
+      this.enemyGrenades.push({
+        mesh: orbMesh,
+        pos: origin.clone(),
+        vel,
+        fuse: 2.0,
+        isSpell: true,
+        spellDmg: 16 + level * 4
+      });
+    } else if (weapon === 'grenade') {
       const gMesh = new THREE.Mesh(
         new THREE.SphereGeometry(0.14, 8, 8),
         new THREE.MeshLambertMaterial({ color: 0x2f6b2f })
@@ -1460,7 +1633,11 @@ export class ZombieManager {
         }
       }
 
-      if (distToRuin <= RUIN_PLAYER_TRIGGER_M && this.activeDemon && !this.activeDemon.isDead) {
+      if (
+        (distToRuin <= RUIN_PLAYER_TRIGGER_M || (this.activeDemon?.hasBrokenFree ?? false)) &&
+        this.activeDemon &&
+        !this.activeDemon.isDead
+      ) {
         this.protectorSpawnTimer -= delta;
         if (this.protectorSpawnTimer <= 0) {
           const cfg = DEMON_LEVELS[Math.min(DEMON_LEVELS.length - 1, this.currentDemonLevel - 1)];
@@ -1469,6 +1646,15 @@ export class ZombieManager {
           this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12), lvlScale);
         }
       }
+    }
+
+    // When a Level 3–5 Demon shatters out of the ruin tendrils to charge, remove the bound energy strings cleanly
+    if (this.activeDemon?.hasBrokenFree && this.energyStrings.length > 0 && !this.ruinFading) {
+      for (const s of this.energyStrings) {
+        this.scene.remove(s);
+        s.geometry.dispose();
+      }
+      this.energyStrings = [];
     }
 
     this.hudThrottleAccum += delta;
@@ -1505,21 +1691,26 @@ export class ZombieManager {
 
     for (let i = this.enemyGrenades.length - 1; i >= 0; i--) {
       const g = this.enemyGrenades[i];
-      g.vel.y -= 15 * delta;
+      if (!g.isSpell) {
+        g.vel.y -= 15 * delta;
+      }
       g.pos.addScaledVector(g.vel, delta);
-      if (g.pos.y < 0.25) {
+      if (!g.isSpell && g.pos.y < 0.25) {
         g.pos.y = 0.25;
         g.vel.multiplyScalar(0.4);
       }
       g.mesh.position.copy(g.pos);
       g.fuse -= delta;
-      if (g.fuse <= 0) {
+      const distToPlayer = g.pos.distanceTo(playerPos);
+      const spellDirectHit = Boolean(g.isSpell && distToPlayer < 1.35);
+      if (g.fuse <= 0 || spellDirectHit) {
         this.scene.remove(g.mesh);
         this.enemyGrenades.splice(i, 1);
-        const distToPlayer = g.pos.distanceTo(playerPos);
-        if (distToPlayer < 7.5) {
-          const dmg = Math.round(35 * (1 - distToPlayer / 7.5));
-          this.inventory.applyDamage(dmg, 'Demon Level 5 Grenade');
+        const radius = g.isSpell ? 4.2 : 7.5;
+        if (distToPlayer < radius) {
+          const baseDmg = g.spellDmg ?? 35;
+          const dmg = Math.round(baseDmg * (1 - distToPlayer / radius));
+          this.inventory.applyDamage(dmg, g.isSpell ? 'Demon Spell Attack' : 'Demon Level 5 Grenade');
           this.player.screenShake = Math.max(this.player.screenShake, 0.38);
           this.player.playProceduralTone('explosion');
         }
