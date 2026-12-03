@@ -4,6 +4,8 @@ import { AnimatedSoldierRig, WeaponGripPose } from './soldierRig.ts';
 import { InventorySystem } from './inventory.ts';
 import { ReloadSystem, ReloadStateSnapshot } from './reloadSystem.ts';
 import { ControlsSettingsManager } from './controlsSettings.ts';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
+import type { ZombieManager } from './zombieManager.ts';
 
 interface TracerEffect {
   mesh: THREE.Mesh;
@@ -55,12 +57,14 @@ export class PlayerController {
   // Camera Settings
   isFirstPerson = false;
   isCrouching = false;
+  private cameraFpvLockCheck: (() => boolean) | null = null;
+  private wasIndoorsCamLocked = false;
   tpDistance = 3.6;
   tpHeightOffset = 1.48;
   tpSideOffset = 0.55;
   yaw = 0;
   pitch = 0;
-  private screenShake = 0;
+  screenShake = 0;
   private recoilPitch = 0;
 
   // Aim Down Sights (ADS)
@@ -75,6 +79,7 @@ export class PlayerController {
   private fireCooldown = 0;
   private actionTimer = 0;
   private actionDuration = 0.2;
+  zombieManager: ZombieManager | null = null;
   private reloadSystem: ReloadSystem | null = null;
   private reloadSnapshot: ReloadStateSnapshot = {
     isReloading: false,
@@ -97,9 +102,11 @@ export class PlayerController {
   flashlightTarget = new THREE.Object3D();
   flashlightOn = false;
 
-  // FPV Rig & Equipped Item
+  // FPV Rig & Equipped Item (Right Hand = Weapon, Left Hand = Permanent Torch)
   fpvHandGroup = new THREE.Group();
   private fpvPivot = new THREE.Group();
+  private fpvLeftPivot = new THREE.Group();
+  private fpvLeftTorchMount = new THREE.Group();
   private fpvItemMount = new THREE.Group();
   private fpvTorchGroup = new THREE.Group();
   private fpvMuzzleFlash: THREE.Mesh;
@@ -130,7 +137,7 @@ export class PlayerController {
     this.collision = collision;
 
     // Ground Spawn at Tower Alpha South Plaza beside Army Crate, Patrol Cruiser & Roadblock
-    this.position = new THREE.Vector3(-2.5, 0.25, 16.5);
+    this.position = new THREE.Vector3(TOWER_ALPHA_POS.x - 2.5, 0.25, TOWER_ALPHA_POS.z + 16.5);
 
     this.flashlight = new THREE.SpotLight(0xfff4dc, 0, 50, Math.PI / 5.2, 0.5, 1.1);
     this.flashlight.castShadow = false;
@@ -200,7 +207,7 @@ export class PlayerController {
     });
     this.inventory.onPlayerDeath(() => {
       // Respawn cleanly on Ground Plaza with all weapons preserved in 10-slot inventory!
-      this.teleport(-2.5, 0.25, 16.5, 0);
+      this.teleport(TOWER_ALPHA_POS.x - 2.5, 0.25, TOWER_ALPHA_POS.z + 16.5, 0);
       this.isCrouching = false;
       this.reloadSystem?.cancelReload();
     });
@@ -219,12 +226,11 @@ export class PlayerController {
     }
     this.soldierRig.attachRightHandItem(null);
 
+    // Keep right-hand fallback torch permanently hidden; torch always lives in LEFT hand when ON
+    this.fpvTorchGroup.visible = false;
     if (!item || item.kind === 'ammo') {
-      this.fpvTorchGroup.visible = true;
       return;
     }
-
-    this.fpvTorchGroup.visible = false;
     const [fpvMesh, tpvMesh] = await Promise.all([
       this.inventory.createWeaponOrItemMesh(item.templateId, 'fpv'),
       this.inventory.createWeaponOrItemMesh(item.templateId, 'hand')
@@ -289,10 +295,36 @@ export class PlayerController {
     torchLens.position.set(0, 0.01, -0.22);
     this.fpvTorchGroup.add(torchLens);
 
+    this.fpvTorchGroup.visible = false;
     this.fpvPivot.add(this.fpvTorchGroup);
+
+    // FPV Left Hand & Permanent Torch Mount (visible ONLY when flashlightOn is true!)
+    this.fpvLeftPivot.position.set(-0.26, -0.22, -0.42);
+    this.fpvLeftPivot.rotation.set(0.05, -0.08, -0.02);
+    const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.42, 7), sleeveMat);
+    leftArm.rotation.x = Math.PI / 2;
+    leftArm.position.set(-0.02, -0.05, 0.22);
+    this.fpvLeftPivot.add(leftArm);
+    const leftGlove = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.072, 0.095), gloveMat);
+    leftGlove.position.set(0, -0.015, 0);
+    this.fpvLeftPivot.add(leftGlove);
+    this.fpvLeftTorchMount.position.set(0, 0.015, -0.08);
+    this.fpvLeftPivot.add(this.fpvLeftTorchMount);
+    this.fpvLeftPivot.visible = false;
+
     this.fpvHandGroup.add(this.fpvPivot);
+    this.fpvHandGroup.add(this.fpvLeftPivot);
     this.camera.add(this.fpvHandGroup);
     this.scene.add(this.camera);
+  }
+
+  /** Attaches the loaded `torch.glb` meshes to TPV & FPV left-hand sockets. */
+  attachLeftHandTorches(tpvTorch: THREE.Object3D, fpvTorch: THREE.Object3D) {
+    this.soldierRig.attachLeftHandTorch(tpvTorch);
+    while (this.fpvLeftTorchMount.children.length > 0) {
+      this.fpvLeftTorchMount.remove(this.fpvLeftTorchMount.children[0]);
+    }
+    this.fpvLeftTorchMount.add(fpvTorch);
   }
 
   private setupEventListeners() {
@@ -313,7 +345,10 @@ export class PlayerController {
         }
       }
 
-      if (e.code === 'KeyO') {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+      } else if (e.code === 'KeyO') {
         this.controlsSettings?.toggleSettingsPanel();
       } else if (e.code === 'KeyV') {
         this.toggleCameraMode();
@@ -339,6 +374,7 @@ export class PlayerController {
     });
 
     window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') e.preventDefault();
       this.keys[e.code] = false;
     });
 
@@ -526,15 +562,26 @@ export class PlayerController {
       shotDir.normalize();
 
       const hit = this.collision.raycastWorld(muzzleOrigin, shotDir, shotDist + 0.5);
-      const hitPoint = hit && hit.distance <= shotDist + 0.2 ? hit.point : targetPt;
-      const hitNormal = hit ? hit.normal : (crosshair.hit ? crosshair.normal : new THREE.Vector3(0, 1, 0));
+      const zHit = this.zombieManager?.raycastZombies(muzzleOrigin, shotDir, shotDist + 0.5) ?? null;
 
-      // Visual tracer line originates from the tip of the gun and hits the crosshair spot
-      this.spawnTracer(muzzleOrigin, hitPoint);
+      if (zHit && (!hit || zHit.distance <= hit.distance)) {
+        this.spawnTracer(muzzleOrigin, zHit.point);
+        this.spawnImpactSpark(zHit.point, 0xd63031);
+        const baseDmg = this.inventory?.activeTemplate?.damage ?? 28;
+        const dmg = zHit.isHeadshot ? Math.round(baseDmg * 1.6) : baseDmg;
+        const killed = zHit.zombie.takeDamage(dmg);
+        this.zombieManager?.checkDemonDeath(zHit.zombie, killed);
+      } else {
+        const hitPoint = hit && hit.distance <= shotDist + 0.2 ? hit.point : targetPt;
+        const hitNormal = hit ? hit.normal : (crosshair.hit ? crosshair.normal : new THREE.Vector3(0, 1, 0));
 
-      if (hit || crosshair.hit) {
-        this.spawnImpactSpark(hitPoint, 0xffd25a);
-        this.spawnBulletDecal(hitPoint, hitNormal);
+        // Visual tracer line originates from the tip of the gun and hits the crosshair spot
+        this.spawnTracer(muzzleOrigin, hitPoint);
+
+        if (hit || crosshair.hit) {
+          this.spawnImpactSpark(hitPoint, 0xffd25a);
+          this.spawnBulletDecal(hitPoint, hitNormal);
+        }
       }
     }
   }
@@ -542,6 +589,10 @@ export class PlayerController {
   private performMeleeStrike() {
     const dir = this.getLookDirection();
     const origin = this.position.clone().add(new THREE.Vector3(0, this.isCrouching ? 1.0 : 1.4, 0));
+    const hitZombie = this.zombieManager?.applyMeleeDamage(origin, dir, 2.5, this.inventory?.activeTemplate?.damage ?? 35);
+    if (hitZombie) {
+      this.spawnImpactSpark(origin.clone().addScaledVector(dir, 1.4), 0xd63031);
+    }
     const hit = this.collision.raycastWorld(origin, dir, 2.2);
     if (hit) {
       this.spawnImpactSpark(hit.point, 0xdfe6e9);
@@ -682,6 +733,7 @@ export class PlayerController {
   }
 
   private detonateGrenade(pos: THREE.Vector3, maxDmg: number) {
+    this.zombieManager?.applyExplosionDamage(pos, 8.5, maxDmg);
     const sphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.6, 12, 10),
       new THREE.MeshBasicMaterial({ color: 0xff7f24, transparent: true, opacity: 0.92 })
@@ -876,7 +928,7 @@ export class PlayerController {
   /**
    * Realistic percussive acoustic synthesis for real-world gunfire transients, blasts, knife slashes & foley.
    */
-  private playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat') {
+  playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud') {
     const ctx = this.ensureAudioContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -950,6 +1002,10 @@ export class PlayerController {
     } else if (kind === 'eat') {
       triggerNoiseBurst(0, 0.09, 'bandpass', 900, 420, 0.06, 1.4);
       triggerNoiseBurst(0.16, 0.08, 'bandpass', 850, 380, 0.055, 1.4);
+    } else if (kind === 'bass_thud') {
+      // Sudden low-end sub-bass panic thud paired with 0.2s chromatic aberration pulse
+      triggerPunch(66, 24, 0.28, 0.46);
+      triggerNoiseBurst(0, 0.22, 'lowpass', 190, 52, 0.18, 0.6);
     }
   }
 
@@ -991,21 +1047,39 @@ export class PlayerController {
     src.start(now, Math.random() * 0.4, 0.08);
   }
 
-  toggleCameraMode() {
-    this.isFirstPerson = !this.isFirstPerson;
+  setCameraFpvLockCheck(fn: () => boolean) {
+    this.cameraFpvLockCheck = fn;
+  }
+
+  private updateCameraHud(indoorsLocked: boolean) {
     const badge = document.getElementById('camera-mode-badge');
     const status = document.getElementById('cam-status');
     if (badge && status) {
       if (this.isFirstPerson) {
         badge.innerText = 'FPV';
         badge.style.color = '#ff9f43';
-        status.innerText = 'First-Person View [V to switch]';
+        status.innerText = indoorsLocked
+          ? 'First-Person View (Indoors FPV Only)'
+          : 'First-Person View [V to switch]';
       } else {
         badge.innerText = 'TPV';
         badge.style.color = '#7bed9f';
         status.innerText = 'Third-Person View [V to switch]';
       }
     }
+  }
+
+  toggleCameraMode() {
+    const indoorsLocked = this.cameraFpvLockCheck?.() ?? false;
+    if (indoorsLocked) {
+      // Strictly disallow TPV inside any building or house
+      this.isFirstPerson = true;
+      this.wasIndoorsCamLocked = true;
+      this.updateCameraHud(true);
+      return;
+    }
+    this.isFirstPerson = !this.isFirstPerson;
+    this.updateCameraHud(false);
   }
 
   addCollider(box: THREE.Box3, tag = 'structure') {
@@ -1166,6 +1240,19 @@ export class PlayerController {
     const grip: WeaponGripPose = this.inventory?.activeItem?.grip ?? 'none';
     const actionProgress = this.actionTimer > 0 ? 1 - this.actionTimer / Math.max(0.05, this.actionDuration) : 0;
 
+    // Enforce strict FPV inside any building or house (TPV is never allowed indoors)
+    const indoorsLocked = this.cameraFpvLockCheck?.() ?? false;
+    if (indoorsLocked) {
+      if (!this.isFirstPerson || !this.wasIndoorsCamLocked) {
+        this.isFirstPerson = true;
+        this.wasIndoorsCamLocked = true;
+        this.updateCameraHud(true);
+      }
+    } else if (this.wasIndoorsCamLocked) {
+      this.wasIndoorsCamLocked = false;
+      this.updateCameraHud(false);
+    }
+
     const effectivePitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch + this.recoilPitch));
     const lookDir = new THREE.Vector3(
       -Math.sin(this.yaw) * Math.cos(effectivePitch),
@@ -1244,9 +1331,20 @@ export class PlayerController {
     // Position FPV weapon/knife/grenade/food rig with dynamic angle convergence to crosshair
     this.updateFpvViewmodelPose(grip, actionProgress, horizontalSpeed, isSprinting, crosshair.point);
 
-    const lightOrigin = this.position.clone().add(new THREE.Vector3(0, this.eyeHeight - 0.12, 0));
+    // Left-hand permanent torch visibility: ONLY visible when flashlightOn is true!
+    this.fpvLeftPivot.visible = this.isFirstPerson && this.flashlightOn;
+    if (this.fpvLeftPivot.visible) {
+      const bobY = this.isGrounded && horizontalSpeed > 0.4 ? Math.sin(this.walkCycle) * 0.012 : Math.sin(performance.now() * 0.0025) * 0.003;
+      this.fpvLeftPivot.position.set(-0.26, -0.22 + bobY, -0.42);
+    }
+
+    const lightOrigin = this.isFirstPerson
+      ? this.position.clone().add(new THREE.Vector3(0, this.eyeHeight - 0.14, 0))
+      : this.soldierRig.getLeftHandWorldPos(0.18);
     this.flashlight.position.copy(lightOrigin);
-    this.flashlightTarget.position.copy(lightOrigin.clone().add(lookDir.clone().multiplyScalar(15)));
+    // Aim beam smoothly toward distant crosshair target / look direction
+    const aimEnd = crosshair.distance > 2.0 ? crosshair.point : lightOrigin.clone().addScaledVector(lookDir, 60);
+    this.flashlightTarget.position.copy(aimEnd);
   }
 
   private updateFpvViewmodelPose(

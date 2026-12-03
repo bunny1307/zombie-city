@@ -385,12 +385,9 @@ export class ArchBuilder {
     }
   }
 
-  addCeilingLight(lx: number, ly: number, lz: number, addLight = false, color = 0xfff0d4, intensity = 1.6, range = 14) {
+  addCeilingLight(lx: number, ly: number, lz: number, _addLight = false, _color = 0xfff0d4, _intensity = 1.6, _range = 14) {
+    // Unpowered fixture hardware ONLY ("no power" indoors; light comes solely from flickering HorrorSystem lamps)
     this.queueBoxGeometry(lx, ly - 0.04, lz, 0.36, 0.08, 1.4, GameMaterials.metalDark, false);
-    this.queueBoxGeometry(lx, ly - 0.08, lz, 0.24, 0.04, 1.25, GameMaterials.lightGlowYellow, false);
-
-    if (addLight && this.lightPool) {
-      this.lightPool.registerLight(this.originX + lx, this.originY + ly - 0.45, this.originZ + lz, color, intensity, range, false);
-    }
+    this.queueBoxGeometry(lx, ly - 0.08, lz, 0.24, 0.04, 1.25, GameMaterials.concreteDark, false);
   }
 }

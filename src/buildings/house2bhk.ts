@@ -168,7 +168,7 @@ export class House2BHKBuilding {
     // Nightstands & Warm Lamps
     for (const nz of [-5.8, -3.0]) {
       this.arch.addSolidBox(-8.4, 0.5, nz, 0.5, 0.52, 0.5, GameMaterials.woodPlanks);
-      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.22, 8), GameMaterials.lightGlowYellow);
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.22, 8), GameMaterials.houseWallCream);
       shade.position.set(-8.4, 0.92, nz);
       this.group.add(shade);
       this.arch.registerBoxCollider(-8.4, 0.92, nz, 0.32, 0.22, 0.32, 'house_prop');

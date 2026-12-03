@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 
 export interface AABBCollider {
   min: THREE.Vector3;
@@ -94,6 +95,16 @@ export class SpatialCollisionSystem {
     this.debugBuilt = false;
   }
 
+  removeAABBsByTag(tag: string) {
+    this.allAABBs = this.allAABBs.filter((c) => c.tag !== tag);
+    for (const [k, arr] of this.aabbGrid) {
+      const next = arr.filter((c) => c.tag !== tag);
+      if (next.length === 0) this.aabbGrid.delete(k);
+      else this.aabbGrid.set(k, next);
+    }
+    this.debugBuilt = false;
+  }
+
   /**
    * Registers a tight rotated bounding box (Oriented Bounding Box) so diagonal cars,
    * cruisers, tanks, and barriers have zero invisible corner air pockets.
@@ -148,6 +159,11 @@ export class SpatialCollisionSystem {
     });
 
     this.walkableGroups.push({ obj, bounds, entries });
+    this.debugBuilt = false;
+  }
+
+  removeWalkableObject(obj: THREE.Object3D) {
+    this.walkableGroups = this.walkableGroups.filter((g) => g.obj !== obj);
     this.debugBuilt = false;
   }
 
@@ -536,9 +552,16 @@ export class SpatialCollisionSystem {
    * Returns exact surface elevation for grass (0.20m), asphalt roads/markings (0.212m),
    * and raised sidewalks/plaza (0.225m) so player feet never sink below road geometry.
    */
-  private getGroundFloorY(x: number, z: number): number {
-    // Central Plaza
-    if (Math.abs(x) <= 18 && Math.abs(z) <= 18) return 0.225;
+  getGroundFloorY(x: number, z: number): number {
+    // Tower Alpha Stone Courtyard Plaza (between Tower Alpha and School Campus Dr)
+    if (
+      x >= TOWER_ALPHA_POS.x - 18 &&
+      x <= TOWER_ALPHA_POS.x + 18 &&
+      z >= TOWER_ALPHA_POS.z - 15 &&
+      z <= TOWER_ALPHA_POS.z + 30
+    ) {
+      return 0.225;
+    }
     // Road asphalt lanes (+ markings)
     const onNSRoad =
       (Math.abs(x) <= 8.0 && Math.abs(z) <= 200) ||
@@ -546,7 +569,7 @@ export class SpatialCollisionSystem {
       (x >= -66.0 && x <= -54.0 && Math.abs(z) <= 140);
     const onEWRoad =
       (Math.abs(z) <= 8.0 && Math.abs(x) <= 200) ||
-      (z >= -116.0 && z <= -104.0 && Math.abs(x) <= 130) ||
+      (z >= -116.0 && z <= -104.0 && x >= -160 && x <= 130) ||
       (z >= 130.0 && z <= 150.0 && Math.abs(x) <= 200);
     if (onNSRoad || onEWRoad) return 0.212;
 
@@ -556,7 +579,7 @@ export class SpatialCollisionSystem {
       (Math.abs(z) <= 11.5 && Math.abs(x) <= 200) ||
       (x >= 60.5 && x <= 79.5 && Math.abs(z) <= 143.5) ||
       (x >= -69.5 && x <= -50.5 && Math.abs(z) <= 143.5) ||
-      (z >= -119.5 && z <= -100.5 && Math.abs(x) <= 133.5) ||
+      (z >= -119.5 && z <= -100.5 && x >= -163.5 && x <= 133.5) ||
       (z >= 126.5 && z <= 153.5 && Math.abs(x) <= 200);
     if (onSidewalk) return 0.225;
 

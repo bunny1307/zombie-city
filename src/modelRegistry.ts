@@ -45,6 +45,12 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
     uniformScale: 0.42,
     ignoreMeshNames: ['House_BlackBckground', 'House_Door']
   },
+  ruin_hill: {
+    id: 'ruin_hill',
+    path: '/models/buildings/ruins_on_the_top_of_a_hill.glb',
+    category: 'buildings',
+    targetHeight: 11.5
+  },
   living_room_suite: {
     id: 'living_room_suite',
     path: '/models/buildings/living_room_kitchen_bedroom.glb',
@@ -88,6 +94,26 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
     targetHeight: 2.9
   },
 
+  // --- Characters (Zombie Base, Demon Zombies & Protectors) ---
+  zombie_base: {
+    id: 'zombie_base',
+    path: '/models/characters/zombie.glb',
+    category: 'characters',
+    targetHeight: 1.75
+  },
+  demon_zombie: {
+    id: 'demon_zombie',
+    path: '/models/characters/demon_zombie.glb',
+    category: 'characters',
+    targetHeight: 2.45
+  },
+  demon_protector: {
+    id: 'demon_protector',
+    path: '/models/characters/demon_protector.glb',
+    category: 'characters',
+    targetHeight: 1.85
+  },
+
   // --- Weapons ---
   weapon_shotgun: {
     id: 'weapon_shotgun',
@@ -115,6 +141,24 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   },
 
   // --- Props, Medical, Food & Decorations ---
+  prop_lamp_02: {
+    id: 'prop_lamp_02',
+    path: '/models/props/lamp_02.glb',
+    category: 'props',
+    targetHeight: 1.05
+  },
+  prop_torch: {
+    id: 'prop_torch',
+    path: '/models/props/torch.glb',
+    category: 'props',
+    targetLength: 0.34
+  },
+  prop_torch_lens: {
+    id: 'prop_torch_lens',
+    path: '/models/props/torch_lens.glb',
+    category: 'props',
+    targetLength: 0.16
+  },
   prop_army_supply_box: {
     id: 'prop_army_supply_box',
     path: '/models/props/army_supply_box.glb',
@@ -269,5 +313,6 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   cc0_crowbar: { id: 'cc0_crowbar', path: '/models/props/cc0_crowbar.glb', category: 'props', targetHeight: 0.68 },
   cc0_barricade_fixed: { id: 'cc0_barricade_fixed', path: '/models/props/cc0_barricade_fixed.glb', category: 'props', targetHeight: 1.05 },
   cc0_barricade_road: { id: 'cc0_barricade_road', path: '/models/props/cc0_barricade_road.glb', category: 'props', targetHeight: 1.12 },
-  barrier_bloody: { id: 'barrier_bloody', path: '/models/props/barrier_bloody.glb', category: 'props', targetHeight: 1.25 }
+  barrier_bloody: { id: 'barrier_bloody', path: '/models/props/barrier_bloody.glb', category: 'props', targetHeight: 1.25 },
+  prop_tall_lamp_2: { id: 'prop_tall_lamp_2', path: '/models/props/tall_lamp_2.glb', category: 'props', targetHeight: 1.68 }
 };

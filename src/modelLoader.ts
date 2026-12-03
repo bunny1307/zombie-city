@@ -102,6 +102,7 @@ export class ModelLoader {
           // Solidify hollow perimeter city-block glass & force DoubleSide on buildings so close camera angles never cull walls
           if (isCityShell && src.transparent) {
             return new THREE.MeshLambertMaterial({
+              name: src.name ?? '',
               color: new THREE.Color(0x162432),
               transparent: false,
               opacity: 1.0,
@@ -109,6 +110,7 @@ export class ModelLoader {
             });
           }
           return new THREE.MeshLambertMaterial({
+            name: src.name ?? '',
             map: src.map ?? null,
             color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
             transparent: src.transparent ?? false,

@@ -3,6 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GameMaterials } from './materials.ts';
 import { PlayerController } from './player.ts';
 import { PooledLightManager } from './lightPool.ts';
+import { CITY_LOT_SPECS } from './buildings/cityBuildings.ts';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
+import { SCHOOL_POS } from './buildings/school.ts';
 
 export class CityEnvironment {
   scene: THREE.Scene;
@@ -20,7 +23,7 @@ export class CityEnvironment {
     uNightMix: { value: number };
   };
 
-  isNight = false;
+  isNight = true;
 
   private roadGeos: THREE.BufferGeometry[] = [];
   private sidewalkGeos: THREE.BufferGeometry[] = [];
@@ -29,6 +32,9 @@ export class CityEnvironment {
   private whiteMarkGeos: THREE.BufferGeometry[] = [];
   private poleGeos: THREE.BufferGeometry[] = [];
   private bulbGeos: THREE.BufferGeometry[] = [];
+  private streetlightIdx = 0;
+  private streetlightCount = 0;
+  private trafficLightCoords: { x: number; z: number }[] = [];
 
   constructor(scene: THREE.Scene, player: PlayerController, lightPool: PooledLightManager) {
     this.scene = scene;
@@ -58,6 +64,8 @@ export class CityEnvironment {
     this.buildStreetFurnitureAndProps();
     this.flushBatchedEnvironmentGeometry();
     this.setupNightToggle();
+    // Start in Night Mode by default ([T] switches to Daylight for testing)
+    this.applyCurrentLighting();
   }
 
   private createSkyDome() {
@@ -209,48 +217,101 @@ export class CityEnvironment {
     ground.position.y = 0.2;
     this.scene.add(ground);
 
-    this.createRoadSegment(0, 0, 16, 400, true);      // Grand Central Ave
-    this.createRoadSegment(0, 0, 400, 16, false);     // Central Metro St
-    this.createRoadSegment(70, 0, 12, 280, true);     // Civic Parkway
-    this.createRoadSegment(-60, 0, 12, 280, true);    // Commercial Ave
-    this.createRoadSegment(0, -110, 260, 12, false);  // School Campus Drive
-    this.createRoadSegment(0, 140, 400, 20, false);   // South Highway Blvd
+    this.createRoadSegment(0, 0, 16, 400, true);       // Grand Central Ave
+    this.createRoadSegment(0, 0, 400, 16, false);      // Central Metro St
+    this.createRoadSegment(70, 0, 12, 280, true);      // Civic Parkway
+    this.createRoadSegment(-60, 0, 12, 280, true);     // Commercial Ave
+    this.createRoadSegment(-15, -110, 290, 12, false); // School Campus Drive (extends in front of School)
+    this.createRoadSegment(0, 140, 400, 20, false);    // South Highway Blvd
 
-    this.pushBox(this.sidewalkGeos, 0, 0.12, 0, 36, 0.2, 36);
+    // Paved courtyard plaza under relocated Tower Alpha (X: 18..54, Z: -165..-120), clear of roads
+    this.pushBox(
+      this.sidewalkGeos,
+      TOWER_ALPHA_POS.x,
+      0.12,
+      TOWER_ALPHA_POS.z + 7.5,
+      36,
+      0.2,
+      45
+    );
 
-    this.createCrosswalk(0, 14, 12, 3.6, false);
-    this.createCrosswalk(0, -14, 12, 3.6, false);
-    this.createCrosswalk(14, 0, 3.6, 12, true);
-    this.createCrosswalk(-14, 0, 3.6, 12, true);
+    // Central 4-way intersection crosswalks (0, 0)
+    this.createCrosswalk(0, 10.5, 12, 3.2, false);
+    this.createCrosswalk(0, -10.5, 12, 3.2, false);
+    this.createCrosswalk(10.5, 0, 3.2, 12, true);
+    this.createCrosswalk(-10.5, 0, 3.2, 12, true);
 
-    this.createTrafficLightPole(10, 10, -Math.PI / 4);
-    this.createTrafficLightPole(-10, -10, (3 * Math.PI) / 4);
+    // Relocated traffic lights on open intersection sidewalk corners (never inside any building or lane)
+    const intersectionSignals: [number, number, number][] = [
+      // Central 4-way (Grand Central Ave x Central Metro St)
+      [9.8, 9.8, 0],
+      [-9.8, -9.8, Math.PI],
+      [9.8, -9.8, Math.PI / 2],
+      [-9.8, 9.8, -Math.PI / 2],
+      // East 4-way (Civic Parkway x Central Metro St)
+      [77.8, 9.8, 0],
+      [62.2, -9.8, Math.PI],
+      // West 4-way (Commercial Ave x Central Metro St)
+      [-52.2, 9.8, 0],
+      [-67.8, -9.8, Math.PI],
+      // North intersection (Grand Central Ave x School Campus Drive)
+      [9.8, -102.2, 0],
+      [-9.8, -117.8, Math.PI],
+      // South Highway Blvd intersection (Grand Central Ave x South Highway Blvd)
+      [9.8, 151.8, 0],
+      [-9.8, 128.2, Math.PI]
+    ];
+    for (const [tx, tz, trot] of intersectionSignals) {
+      this.createTrafficLightPole(tx, tz, trot);
+    }
 
-    // Subtle Nighttime Exterior Entrance & Facade Sconce Lights (6-light pool keeps mobile FPS high)
+    // Subtle cool exterior doorway sconces ONLY on main landmarks (NO lights bleeding into unpowered houses)
     const nightEntrances: [number, number, number, number][] = [
-      [0, 3.6, 14.5, 0xffe4b5],       // Tower Alpha South Entrance
-      [-14.5, 3.6, 0, 0xffe4b5],      // Tower Alpha West Entrance
-      [81.5, 3.5, 35.0, 0xdff2ff],    // Hospital Ambulance Bay
-      [84.5, 3.5, -35.0, 0xcce5ff],   // Police Precinct Portico
-      [0, 4.0, -120.5, 0xffe8c2],     // School Front Steps
-      [-88.0, 3.0, 68.5, 0xffd9a8],   // 2BHK Front Porch
-      [-113.0, 3.0, 58.0, 0xffd9a8],  // West House A Porch
-      [-85.0, 3.0, 31.0, 0xffd9a8],   // West House B Porch
-      [-115.0, 3.0, 89.0, 0xffd9a8]   // Suite Porch
+      [TOWER_ALPHA_POS.x, 3.6, TOWER_ALPHA_POS.z + 14.5, 0xcad9ea],
+      [TOWER_ALPHA_POS.x - 14.5, 3.6, TOWER_ALPHA_POS.z, 0xcad9ea],
+      [81.5, 3.5, 35.0, 0xcfe4f7],
+      [84.5, 3.5, -35.0, 0xc4daf2],
+      [SCHOOL_POS.x, 4.0, SCHOOL_POS.z + 19.5, 0xcfdbe8]
     ];
     for (const [lx, ly, lz, col] of nightEntrances) {
-      this.lightPool.registerLight(lx, ly, lz, col, 6.5, 22, true);
+      this.lightPool.registerLight(lx, ly, lz, col, 2.8, 11, true);
     }
+  }
+
+  private getClearIntervals(start: number, end: number, gaps: [number, number][]): [number, number][] {
+    let intervals: [number, number][] = [[start, end]];
+    for (const [g0, g1] of gaps) {
+      const next: [number, number][] = [];
+      for (const [a, b] of intervals) {
+        if (g1 <= a || g0 >= b) {
+          next.push([a, b]);
+        } else {
+          if (a < g0) next.push([a, g0]);
+          if (g1 < b) next.push([g1, b]);
+        }
+      }
+      intervals = next;
+    }
+    return intervals;
   }
 
   private createRoadSegment(x: number, z: number, width: number, length: number, isNorthSouth: boolean) {
     if (isNorthSouth) {
       // Top of asphalt = 0.205, markings = 0.211, sidewalk = 0.22 (matches Collision.getGroundFloorY)
       this.pushBox(this.roadGeos, x, 0.105, z, width, 0.2, length);
-      this.pushBox(this.sidewalkGeos, x - width / 2 - 1.75, 0.12, z, 3.5, 0.2, length);
-      this.pushBox(this.sidewalkGeos, x + width / 2 + 1.75, 0.12, z, 3.5, 0.2, length);
-      this.pushBox(this.curbGeos, x - width / 2 + 0.18, 0.16, z, 0.36, 0.16, length);
-      this.pushBox(this.curbGeos, x + width / 2 - 0.18, 0.16, z, 0.36, 0.16, length);
+      const ewRoadGaps: [number, number][] = [
+        [-8, 8],       // Central Metro St
+        [-116, -104],  // School Campus Drive
+        [130, 150]     // South Highway Blvd
+      ];
+      for (const [z0, z1] of this.getClearIntervals(z - length / 2, z + length / 2, ewRoadGaps)) {
+        const segLen = z1 - z0;
+        const czSeg = (z0 + z1) * 0.5;
+        this.pushBox(this.sidewalkGeos, x - width / 2 - 1.75, 0.12, czSeg, 3.5, 0.2, segLen);
+        this.pushBox(this.sidewalkGeos, x + width / 2 + 1.75, 0.12, czSeg, 3.5, 0.2, segLen);
+        this.pushBox(this.curbGeos, x - width / 2 + 0.18, 0.16, czSeg, 0.36, 0.16, segLen);
+        this.pushBox(this.curbGeos, x + width / 2 - 0.18, 0.16, czSeg, 0.36, 0.16, segLen);
+      }
       this.pushBox(this.whiteMarkGeos, x - width / 2 + 0.8, 0.209, z, 0.14, 0.015, length);
       this.pushBox(this.whiteMarkGeos, x + width / 2 - 0.8, 0.209, z, 0.14, 0.015, length);
 
@@ -258,14 +319,25 @@ export class CityEnvironment {
       const total = Math.floor(length / step);
       const startZ = z - length / 2 + step / 2;
       for (let i = 0; i < total; i++) {
-        this.pushBox(this.yellowMarkGeos, x, 0.211, startZ + i * step, 0.18, 0.015, 3.8);
+        const mz = startZ + i * step;
+        if (Math.abs(mz) < 9 || Math.abs(mz + 110) < 7 || Math.abs(mz - 140) < 11) continue;
+        this.pushBox(this.yellowMarkGeos, x, 0.211, mz, 0.18, 0.015, 3.8);
       }
     } else {
       this.pushBox(this.roadGeos, x, 0.105, z, width, 0.2, length);
-      this.pushBox(this.sidewalkGeos, x, 0.12, z - length / 2 - 1.75, width, 0.2, 3.5);
-      this.pushBox(this.sidewalkGeos, x, 0.12, z + length / 2 + 1.75, width, 0.2, 3.5);
-      this.pushBox(this.curbGeos, x, 0.16, z - length / 2 + 0.18, width, 0.16, 0.36);
-      this.pushBox(this.curbGeos, x, 0.16, z + length / 2 - 0.18, width, 0.16, 0.36);
+      const nsRoadGaps: [number, number][] = [
+        [-8, 8],       // Grand Central Ave
+        [64, 76],      // Civic Parkway
+        [-66, -54]     // Commercial Ave
+      ];
+      for (const [x0, x1] of this.getClearIntervals(x - width / 2, x + width / 2, nsRoadGaps)) {
+        const segW = x1 - x0;
+        const cxSeg = (x0 + x1) * 0.5;
+        this.pushBox(this.sidewalkGeos, cxSeg, 0.12, z - length / 2 - 1.75, segW, 0.2, 3.5);
+        this.pushBox(this.sidewalkGeos, cxSeg, 0.12, z + length / 2 + 1.75, segW, 0.2, 3.5);
+        this.pushBox(this.curbGeos, cxSeg, 0.16, z - length / 2 + 0.18, segW, 0.16, 0.36);
+        this.pushBox(this.curbGeos, cxSeg, 0.16, z + length / 2 - 0.18, segW, 0.16, 0.36);
+      }
       this.pushBox(this.whiteMarkGeos, x, 0.209, z - length / 2 + 0.8, width, 0.015, 0.14);
       this.pushBox(this.whiteMarkGeos, x, 0.209, z + length / 2 - 0.8, width, 0.015, 0.14);
 
@@ -273,7 +345,9 @@ export class CityEnvironment {
       const total = Math.floor(width / step);
       const startX = x - width / 2 + step / 2;
       for (let i = 0; i < total; i++) {
-        this.pushBox(this.yellowMarkGeos, startX + i * step, 0.211, z, 3.8, 0.015, 0.18);
+        const mx = startX + i * step;
+        if (Math.abs(mx) < 9 || Math.abs(mx - 70) < 7 || Math.abs(mx + 60) < 7) continue;
+        this.pushBox(this.yellowMarkGeos, mx, 0.211, z, 3.8, 0.015, 0.18);
       }
     }
 
@@ -296,12 +370,25 @@ export class CityEnvironment {
   }
 
   private isStreetlightBlockedByBuilding(x: number, z: number): boolean {
-    // Exclude Tower Alpha plaza, Hospital ER canopy, Police Portico, School entrance & houses
-    if (Math.abs(x) < 16 && Math.abs(z) < 16) return true;
-    if (x > 74 && x < 129 && z > 16 && z < 54) return true;      // Hospital + Canopy
-    if (x > 80 && x < 126 && z > -52 && z < -18) return true;    // Police + Portico
-    if (x > -28 && x < 28 && z > -160 && z < -118) return true;  // School
-    if (x > -96 && x < -73 && z > 50 && z < 71) return true;     // 2BHK House
+    const pad = 1.8;
+    // Relocated Tower Alpha & Plaza, Hospital, Police, School, 2BHK & GLB Houses
+    if (Math.abs(x - TOWER_ALPHA_POS.x) < 13.5 + pad && Math.abs(z - TOWER_ALPHA_POS.z) < 13.5 + pad) return true;
+    if (x > 79 && x < 128 && z > 17 && z < 53) return true;
+    if (x > 82 && x < 125 && z > -51 && z < -19) return true;
+    if (Math.abs(x - SCHOOL_POS.x) < 26 + pad && Math.abs(z - SCHOOL_POS.z) < 19 + pad) return true;
+    if (x > -96 && x < -74 && z > 51 && z < 69) return true;
+    if (x > -123 && x < -109 && z > 51 && z < 65) return true;
+    if (x > -92 && x < -78 && z > 19 && z < 33) return true;
+    if (x > -141 && x < -107 && z > 11 && z < 37) return true;
+    if (x > -124 && x < -106 && z > 88 && z < 102) return true;
+
+    for (const c of CITY_LOT_SPECS) {
+      const minX = c.x - c.width / 2 - pad;
+      const maxX = c.x + c.width / 2 + (c.floors >= 2 ? 2.1 : 0) + pad;
+      const minZ = c.z - c.depth / 2 - pad;
+      const maxZ = c.z + c.depth / 2 + pad;
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) return true;
+    }
     return false;
   }
 
@@ -340,6 +427,11 @@ export class CityEnvironment {
   }
 
   private createStreetlight(x: number, z: number, rotY: number) {
+    // Skip any coordinate close to a corner traffic light pole
+    for (const tl of this.trafficLightCoords) {
+      if ((tl.x - x) * (tl.x - x) + (tl.z - z) * (tl.z - z) < 3.6 * 3.6) return;
+    }
+
     const mat4 = new THREE.Matrix4().makeTranslation(x, 0.2, z).multiply(new THREE.Matrix4().makeRotationY(rotY));
 
     const post = new THREE.CylinderGeometry(0.08, 0.14, 5.8, 6);
@@ -358,13 +450,25 @@ export class CityEnvironment {
     lamp.applyMatrix4(mat4);
     this.poleGeos.push(lamp);
 
-    const bulb = new THREE.BoxGeometry(0.24, 0.05, 0.42);
-    bulb.translate(0, 5.85, 1.8);
-    bulb.applyMatrix4(mat4);
-    this.bulbGeos.push(bulb);
+    const shouldFlicker = this.streetlightIdx++ % 4 === 1;
+    let flickerBulbMat: THREE.MeshBasicMaterial | undefined;
+
+    if (shouldFlicker) {
+      flickerBulbMat = new THREE.MeshBasicMaterial({ color: 0xd9b882 });
+      const bulbMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.42), flickerBulbMat);
+      bulbMesh.position.set(0, 5.85, 1.8).applyMatrix4(mat4);
+      bulbMesh.rotation.y = rotY;
+      this.scene.add(bulbMesh);
+    } else {
+      const bulb = new THREE.BoxGeometry(0.24, 0.05, 0.42);
+      bulb.translate(0, 5.85, 1.8);
+      bulb.applyMatrix4(mat4);
+      this.bulbGeos.push(bulb);
+    }
 
     const worldLight = new THREE.Vector3(0, 5.7, 1.8).applyMatrix4(mat4);
-    this.lightPool.registerLight(worldLight.x, worldLight.y, worldLight.z, 0xffddb3, 10.0, 24, true);
+    this.lightPool.registerLight(worldLight.x, worldLight.y, worldLight.z, 0xd9b882, 6.8, 26, true, shouldFlicker, flickerBulbMat);
+    this.streetlightCount++;
 
     this.player.addCollider(new THREE.Box3(
       new THREE.Vector3(x - 0.18, 0.2, z - 0.18),
@@ -373,6 +477,7 @@ export class CityEnvironment {
   }
 
   private createTrafficLightPole(x: number, z: number, rotY: number) {
+    this.trafficLightCoords.push({ x, z });
     const g = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 6.4, 7), GameMaterials.streetlightPole);
     pole.position.y = 3.2;
@@ -383,15 +488,21 @@ export class CityEnvironment {
     arm.position.set(-2.5, 6.0, 0);
     g.add(arm);
 
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.25, 0.42), GameMaterials.metalDark);
-    box.position.set(-4.2, 5.6, 0);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.35, 0.42), GameMaterials.metalDark);
+    box.position.set(-4.2, 5.55, 0);
     g.add(box);
 
-    const amberMat = new THREE.MeshLambertMaterial({ color: 0xffaa00, emissive: 0xff8800, emissiveIntensity: 1.5 });
-    const l = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 8), amberMat);
-    l.rotation.x = Math.PI / 2;
-    l.position.set(-4.2, 5.6, 0.22);
-    g.add(l);
+    const lensGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.08, 8);
+    const addSignalBulb = (yOff: number, col: number, em: number, ei: number) => {
+      const mat = new THREE.MeshLambertMaterial({ color: col, emissive: em, emissiveIntensity: ei });
+      const m = new THREE.Mesh(lensGeo, mat);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(-4.2, 5.55 + yOff, 0.22);
+      g.add(m);
+    };
+    addSignalBulb(0.4, 0x882222, 0xff2222, 1.15);
+    addSignalBulb(0.0, 0xffaa00, 0xff8800, 1.35);
+    addSignalBulb(-0.4, 0x1e5c35, 0x22cc66, 0.4);
 
     g.position.set(x, 0.2, z);
     g.rotation.y = rotY;
@@ -408,14 +519,14 @@ export class CityEnvironment {
     // and ALL barricades use `barrier_bloody.glb` in WorldDecorator!
     this.createParkBench(-93.5, -75, -Math.PI / 2);
     this.createParkBench(-93.5, -85, -Math.PI / 2);
-    this.createParkBench(-12, -120, 0);
-    this.createParkBench(12, -120, 0);
+    this.createParkBench(SCHOOL_POS.x - 12, SCHOOL_POS.z + 20, 0);
+    this.createParkBench(SCHOOL_POS.x + 12, SCHOOL_POS.z + 20, 0);
 
-    this.createDumpster(18, -8, Math.PI / 2);
+    this.createDumpster(18, -9.8, Math.PI / 2);
     this.createDumpster(128, 30, 0);
     this.createDumpster(-68, 65, 0);
 
-    this.createFireHydrant(10, -10);
+    this.createFireHydrant(10.7, -10.7);
     this.createFireHydrant(63, 22);
     this.createFireHydrant(-53, 55);
   }
@@ -507,32 +618,40 @@ export class CityEnvironment {
 
   toggleDayNight() {
     this.isNight = !this.isNight;
+    this.applyCurrentLighting();
+  }
+
+  /**
+   * Applies standard Day (bright default theme) or Night lighting/fog values.
+   */
+  applyCurrentLighting() {
     const timeStatus = document.getElementById('time-status');
 
     if (this.isNight) {
       this.nightSkyGroup.visible = true;
-      this.fog.color.setHex(0x060910);
-      this.fog.density = 0.015;
-      this.skyUniforms.uTopColor.value.setHex(0x03050c);
-      this.skyUniforms.uHorizonColor.value.setHex(0x0c1320);
+      // Clear black night sky & subtle distance falloff (no grainy washout)
+      this.fog.color.setHex(0x020305);
+      this.fog.density = 0.011;
+      this.skyUniforms.uTopColor.value.setHex(0x000002);
+      this.skyUniforms.uHorizonColor.value.setHex(0x020306);
       this.skyUniforms.uNightMix.value = 1.0;
 
-      this.hemiLight.color.setHex(0x162238);
-      this.hemiLight.groundColor.setHex(0x08090c);
-      this.hemiLight.intensity = 0.22;
+      this.hemiLight.color.setHex(0x090f18);
+      this.hemiLight.groundColor.setHex(0x010102);
+      this.hemiLight.intensity = 0.095;
 
-      this.dirLight.color.setHex(0x4a6999);
-      this.dirLight.intensity = 0.35;
+      this.dirLight.color.setHex(0x21324c);
+      this.dirLight.intensity = 0.12;
 
-      // Illuminate building windows softly at night
-      GameMaterials.glassSmoked.emissive.setHex(0x284058);
-      GameMaterials.glassSmoked.emissiveIntensity = 0.85;
-      GameMaterials.glassClean.emissive.setHex(0x4a6c8c);
-      GameMaterials.glassClean.emissiveIntensity = 0.9;
+      // Subtle dim moody window glass at night (no bright neon colors)
+      GameMaterials.glassSmoked.emissive.setHex(0x080f16);
+      GameMaterials.glassSmoked.emissiveIntensity = 0.25;
+      GameMaterials.glassClean.emissive.setHex(0x101c28);
+      GameMaterials.glassClean.emissiveIntensity = 0.28;
 
       if (timeStatus) {
-        timeStatus.innerText = 'Nighttime (Infected Hunting by Sound)';
-        timeStatus.style.color = '#ff4757';
+        timeStatus.innerText = 'Nighttime';
+        timeStatus.style.color = '#a64d57';
       }
     } else {
       this.nightSkyGroup.visible = false;

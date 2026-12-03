@@ -28,10 +28,7 @@ export class AbandonedHouseInterior {
     // Front entry threshold step outside North doorway (door at world X=-121.31, Z=20.85 -> local X=-0.19, Z=-3.17)
     this.arch.addSolidBox(-0.19, 0.56, -3.55, 1.7, 0.16, 0.85, GameMaterials.concreteGrey, true, false);
 
-    // 2. Ground Floor interior dividing wall (X = -0.3) with open central doorway
-    this.arch.addWall('z', -0.3, 0.72, 0, 5.7, 3.1, 0.18, GameMaterials.houseWallInterior, [
-      { type: 'door', offset: -0.6, width: 1.5, height: 2.35, hasDoorLeaf: false }
-    ]);
+    // Keep ground floor weathered brick interior open without unwanted clean plastered drywall partition
 
     // 3. Second Floor Slab (top at local Y = 3.85 -> world Y = 4.05), leaving stairwell cutout at X: +0.6..+4.6, Z: +0.5..+2.85
     this.arch.addSolidBox(-2.2, 3.73, 0, 5.0, 0.24, 5.9, GameMaterials.houseWoodFloor, true, false);

@@ -7,6 +7,8 @@ import { InventorySystem } from './inventory.ts';
 import { AbandonedHouseInterior } from './buildings/abandonedInterior.ts';
 import { CityBlockBuildings, CityBuildingMeta } from './buildings/cityBuildings.ts';
 import { PooledLightManager } from './lightPool.ts';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
+import { SCHOOL_POS } from './buildings/school.ts';
 
 interface CullRegion {
   group: THREE.Group;
@@ -25,7 +27,7 @@ export class WorldDecorator {
   buildingExclusions: ExclusionRect[] = [];
   cityBuildingMetas: CityBuildingMeta[] = [];
   private treeChunks: { meshes: THREE.InstancedMesh[]; centerX: number; centerZ: number }[] = [];
-  private interiorHouses: { id: string; cx: number; cz: number; group: THREE.Group; bounds: THREE.Box3 }[] = [];
+  readonly interiorHouses: { id: string; cx: number; cz: number; group: THREE.Group; bounds: THREE.Box3 }[] = [];
   private solidWallMeshes: THREE.Mesh[] = [];
   private structuralMeshes: THREE.Mesh[] = [];
 
@@ -267,10 +269,13 @@ export class WorldDecorator {
   }
 
   async placeAllVehicles() {
+    const tx = TOWER_ALPHA_POS.x;
+    const tz = TOWER_ALPHA_POS.z;
+
     // 1. Military Gunship on Tower Alpha Rooftop Helipad:
     // Tight multi-part OBBs matching fuselage, stub wings, nose turret, raised tail boom & rotor hub
-    await this.loader.placeOnMap('military_gunship', this.scene, -4.2, 36.45, -0.5, -0.4, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, -4.2, 36.45, -0.5, -0.4, [
+    await this.loader.placeOnMap('military_gunship', this.scene, tx - 4.2, 36.45, tz - 0.5, -0.4, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, tx - 4.2, 36.45, tz - 0.5, -0.4, [
       { center: [0, 1.05, 0.54], size: [1.65, 1.95, 3.33], tag: 'gunship_fuselage' },
       { center: [0, 1.05, 0.55], size: [3.06, 0.55, 1.45], tag: 'gunship_wings' },
       { center: [0, 1.10, 3.26], size: [1.36, 1.75, 2.07], tag: 'gunship_nose' },
@@ -282,7 +287,7 @@ export class WorldDecorator {
     const policeCruiserSpots: [number, number, number, number][] = [
       [79, 0.22, -29, -Math.PI / 2 + 0.18],
       [79, 0.22, -41, -Math.PI / 2 - 0.12],
-      [4.2, 0.212, 18.5, 0.55],
+      [tx + 4.2, 0.225, tz + 18.5, 0.55],
       [-5.2, 0.212, -24.0, 0.28],
       [71.0, 0.212, 19.0, -0.32],
       [-61.5, 0.212, 62.0, 0.15],
@@ -302,13 +307,13 @@ export class WorldDecorator {
 
     // 2b. Bloody Quarantine Barricades (`barrier_bloody.glb`) replacing ALL street/checkpoint/building barricades
     const barricadeSpots: { x: number; y: number; z: number; rot: number }[] = [
-      { x: -4.0, y: 0.212, z: 22.0, rot: 0.1 },
-      { x: 2.0, y: 0.212, z: 23.0, rot: -0.05 },
+      { x: tx - 4.0, y: 0.225, z: tz + 21.0, rot: 0.1 },
+      { x: tx + 2.0, y: 0.225, z: tz + 22.0, rot: -0.05 },
       { x: 66.0, y: 0.212, z: 0.0, rot: Math.PI / 2 },
       { x: 66.0, y: 0.212, z: 5.0, rot: Math.PI / 2 + 0.1 },
       { x: -56.0, y: 0.212, z: -22.0, rot: Math.PI / 2 },
-      { x: 2.5, y: 0.212, z: 28.0, rot: 0.15 },
-      { x: -3.5, y: 0.212, z: 28.0, rot: -0.1 },
+      { x: tx + 2.5, y: 0.225, z: tz + 27.5, rot: 0.15 },
+      { x: tx - 3.5, y: 0.225, z: tz + 27.5, rot: -0.1 },
       { x: 3.5, y: 0.212, z: -20.0, rot: Math.PI + 0.1 },
       { x: -2.0, y: 0.212, z: -20.0, rot: Math.PI },
       { x: 74.2, y: 0.212, z: -27.2, rot: 0.35 },
@@ -325,8 +330,8 @@ export class WorldDecorator {
       { x: -26.0, y: 0.212, z: 3.5, rot: Math.PI / 2 - 0.1 },
       { x: -4.5, y: 0.212, z: -115.0, rot: 0.2 },
       { x: 4.5, y: 0.212, z: -115.0, rot: -0.2 },
-      { x: 12.5, y: 0.225, z: 12.5, rot: -Math.PI / 4 },
-      { x: -12.5, y: 0.225, z: 12.5, rot: Math.PI / 4 }
+      { x: tx + 12.5, y: 0.225, z: tz + 12.5, rot: -Math.PI / 4 },
+      { x: tx - 12.5, y: 0.225, z: tz + 12.5, rot: Math.PI / 4 }
     ];
     const barrierParts: { center: [number, number, number]; size: [number, number, number]; tag: string }[] = [
       { center: [0, 0.165, 0], size: [1.87, 0.33, 0.64], tag: 'barrier_base' },
@@ -338,8 +343,8 @@ export class WorldDecorator {
     }
 
     // 3. Armored Tank & Tactical 4x4 (multi-part compound OBBs matching hull, tracks, turret, cannon & humvee hood/cab!)
-    await this.loader.placeOnMap('armored_tank', this.scene, -2.5, 0.212, 36, 0.15, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, -2.5, 0.212, 36, 0.15, [
+    await this.loader.placeOnMap('armored_tank', this.scene, tx - 4.8, 0.225, tz + 25.2, 0.15, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, tx - 4.8, 0.225, tz + 25.2, 0.15, [
       { center: [0, 0.98, -0.94], size: [3.28, 1.35, 7.00], tag: 'tank_hull' },
       { center: [1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_l' },
       { center: [-1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_r' },
@@ -352,8 +357,8 @@ export class WorldDecorator {
       { center: [0.0, 0.90, -0.15], size: [2.98, 1.79, 2.32], tag: 'humvee_cab' },
       { center: [1.90, 0.975, -0.16], size: [0.78, 1.95, 2.20], tag: 'humvee_rear' }
     ];
-    await this.loader.placeOnMap('tactical_4x4', this.scene, 5.0, 0.212, 31, -0.35, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, 5.0, 0.212, 31, -0.35, humveeParts);
+    await this.loader.placeOnMap('tactical_4x4', this.scene, tx + 5.2, 0.225, tz + 25.0, -0.35, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, tx + 5.2, 0.225, tz + 25.0, -0.35, humveeParts);
     await this.loader.placeOnMap('tactical_4x4', this.scene, 69, 0.212, 6, Math.PI - 0.2, undefined, 'none');
     this.loader.addCompoundOBBs(this.player, 69, 0.212, 6, Math.PI - 0.2, humveeParts);
 
@@ -434,21 +439,26 @@ export class WorldDecorator {
   }
 
   async placeMilitaryCratesAndWeapons() {
+    const tx = TOWER_ALPHA_POS.x;
+    const tz = TOWER_ALPHA_POS.z;
+    const sx = SCHOOL_POS.x;
+    const sz = SCHOOL_POS.z;
+
     // 1. Physical Army Supply Boxes & Wooden Weapon Crates spread across landmarks + street checkpoints
     const crateDrops: { boxId: 'prop_army_supply_box' | 'prop_wooden_weapon_crate'; x: number; y: number; z: number; rot: number; respawn: number; items: { tpl: string; amount: number; dx: number; dz: number }[] }[] = [
       // Ground Spawn South Plaza Supply Box (right next to player starting spot!)
       {
         boxId: 'prop_army_supply_box',
-        x: 3.4, y: 0.225, z: 14.5, rot: -0.3, respawn: 24,
+        x: tx + 3.4, y: 0.225, z: tz + 14.5, rot: -0.3, respawn: 24,
         items: [
           { tpl: 'mk2_grenade', amount: 2, dx: -0.15, dz: 0.0 },
           { tpl: 'ammo_45_acp', amount: 30, dx: 0.2, dz: 0.12 }
         ]
       },
-      // Tower Alpha Rooftop Helipad (right near player spawn!)
+      // Tower Alpha Rooftop Helipad
       {
         boxId: 'prop_army_supply_box',
-        x: 1.0, y: 36.45, z: 7.6, rot: 0.3, respawn: 24,
+        x: tx + 1.0, y: 36.45, z: tz + 7.6, rot: 0.3, respawn: 24,
         items: [
           { tpl: 'mk2_grenade', amount: 2, dx: -0.15, dz: 0.0 },
           { tpl: 'ammo_45_acp', amount: 30, dx: 0.18, dz: 0.15 }
@@ -456,16 +466,16 @@ export class WorldDecorator {
       },
       {
         boxId: 'prop_wooden_weapon_crate',
-        x: 1.0, y: 36.45, z: 9.2, rot: -0.2, respawn: 25,
+        x: tx + 1.0, y: 36.45, z: tz + 9.2, rot: -0.2, respawn: 25,
         items: [
           { tpl: 'pump_shotgun', amount: 1, dx: 0, dz: 0 },
           { tpl: 'ammo_12_gauge', amount: 12, dx: 0.35, dz: -0.25 }
         ]
       },
-      // Central Tank & Armored Checkpoint
+      // Armored Checkpoint on Tower Alpha Plaza
       {
         boxId: 'prop_army_supply_box',
-        x: 6.2, y: 0.212, z: 34.5, rot: 0.4, respawn: 25,
+        x: tx + 8.2, y: 0.225, z: tz + 27.0, rot: 0.4, respawn: 25,
         items: [
           { tpl: 'assault_rifle', amount: 1, dx: 0, dz: 0 },
           { tpl: 'f1_grenade', amount: 2, dx: 0.3, dz: 0.2 }
@@ -473,7 +483,7 @@ export class WorldDecorator {
       },
       {
         boxId: 'prop_wooden_weapon_crate',
-        x: -5.8, y: 0.212, z: 33.5, rot: 0.1, respawn: 25,
+        x: tx - 8.5, y: 0.225, z: tz + 26.5, rot: 0.1, respawn: 25,
         items: [
           { tpl: 'thompson_smg', amount: 1, dx: 0, dz: 0 },
           { tpl: 'ammo_556_nato', amount: 30, dx: -0.3, dz: 0.2 }
@@ -525,7 +535,7 @@ export class WorldDecorator {
       // School Campus Yard Supply Crate
       {
         boxId: 'prop_army_supply_box',
-        x: -14.0, y: 0.22, z: -118.5, rot: 0.15, respawn: 28,
+        x: sx - 14.0, y: 0.22, z: sz + 21.5, rot: 0.15, respawn: 28,
         items: [
           { tpl: 'm1_garand', amount: 1, dx: 0, dz: 0 },
           { tpl: 'ammo_30_06', amount: 24, dx: 0.3, dz: 0.15 },
@@ -601,7 +611,7 @@ export class WorldDecorator {
       // Near Police Cruisers across the city
       { tpl: 'ammo_9mm_para', x: 76.8, y: 0.22, z: -29.2, amount: 36 },
       { tpl: 'ammo_45_acp', x: 76.8, y: 0.22, z: -41.0, amount: 30 },
-      { tpl: 'ammo_12_gauge', x: 5.8, y: 0.212, z: 19.6, amount: 12 },
+      { tpl: 'ammo_12_gauge', x: tx + 5.8, y: 0.225, z: tz + 19.6, amount: 12 },
       { tpl: 'ammo_45_acp', x: -6.8, y: 0.212, z: -23.5, amount: 30 },
       { tpl: 'ammo_556_nato', x: 69.2, y: 0.212, z: 19.5, amount: 30 },
       { tpl: 'ammo_9mm_para', x: -59.5, y: 0.212, z: 62.4, amount: 36 },
@@ -673,13 +683,13 @@ export class WorldDecorator {
       { px: -80.0, y: 2.0, pz: 64.5, dx: 1, dz: 0, cx: -85, cz: 60 },
       { px: -78.2, y: 2.0, pz: 63.5, dx: 0, dz: 1, cx: -85, cz: 60 },
 
-      // School (0, -140) — Hallway, Classroom 1, Science Lab, Principal, F2 Library
-      { px: -0.5, y: 2.1, pz: -135.0, dx: -1, dz: 0, cx: 0, cz: -140 },
-      { px: 0.5, y: 2.1, pz: -135.0, dx: 1, dz: 0, cx: 0, cz: -140 },
-      { px: -16.0, y: 2.1, pz: -152.0, dx: 0, dz: -1, cx: 0, cz: -140 },
-      { px: -20.0, y: 2.1, pz: -134.0, dx: -1, dz: 0, cx: 0, cz: -140 },
-      { px: 20.0, y: 2.1, pz: -127.0, dx: 1, dz: 0, cx: 0, cz: -140 },
-      { px: -12.0, y: 6.1, pz: -151.0, dx: 0, dz: -1, cx: 0, cz: -140 },
+      // School — Hallway, Classroom 1, Science Lab, Principal, F2 Library
+      { px: SCHOOL_POS.x - 0.5, y: 2.1, pz: SCHOOL_POS.z + 5.0, dx: -1, dz: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { px: SCHOOL_POS.x + 0.5, y: 2.1, pz: SCHOOL_POS.z + 5.0, dx: 1, dz: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { px: SCHOOL_POS.x - 16.0, y: 2.1, pz: SCHOOL_POS.z - 12.0, dx: 0, dz: -1, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { px: SCHOOL_POS.x - 20.0, y: 2.1, pz: SCHOOL_POS.z + 6.0, dx: -1, dz: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { px: SCHOOL_POS.x + 20.0, y: 2.1, pz: SCHOOL_POS.z + 13.0, dx: 1, dz: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { px: SCHOOL_POS.x - 12.0, y: 6.1, pz: SCHOOL_POS.z - 11.0, dx: 0, dz: -1, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
 
       // Hospital (+105, +35) — F1 Pharmacy wall, F1 Hall, F2 Lounge, F2 Ward
       { px: 100.0, y: 2.1, pz: 35.0, dx: 0, dz: -1, cx: 105, cz: 35 },
@@ -693,14 +703,14 @@ export class WorldDecorator {
       { px: 93.0, y: 6.0, pz: -45.0, dx: 0, dz: -1, cx: 105, cz: -35 },
       { px: 116.0, y: 6.0, pz: -38.0, dx: 1, dz: 0, cx: 105, cz: -35 },
 
-      // Tower Alpha (0, 0) — Ground Lobby, Floors 1, 2, 3, 5, 8
-      { px: -2.5, y: 2.2, pz: -8.0, dx: 0, dz: -1, cx: 0, cz: 0 },
-      { px: -8.0, y: 2.2, pz: -5.0, dx: -1, dz: 0, cx: 0, cz: 0 },
-      { px: -8.0, y: 5.8, pz: -4.0, dx: -1, dz: 0, cx: 0, cz: 0 },
-      { px: -8.0, y: 9.4, pz: 0.0, dx: -1, dz: 0, cx: 0, cz: 0 },
-      { px: -8.0, y: 13.0, pz: 0.0, dx: -1, dz: 0, cx: 0, cz: 0 },
-      { px: -8.0, y: 20.2, pz: 0.0, dx: -1, dz: 0, cx: 0, cz: 0 },
-      { px: -8.0, y: 31.0, pz: 0.0, dx: -1, dz: 0, cx: 0, cz: 0 }
+      // Tower Alpha — Ground Lobby, Floors 1, 2, 3, 5, 8
+      { px: TOWER_ALPHA_POS.x - 2.5, y: 2.2, pz: TOWER_ALPHA_POS.z - 8.0, dx: 0, dz: -1, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 2.2, pz: TOWER_ALPHA_POS.z - 5.0, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 5.8, pz: TOWER_ALPHA_POS.z - 4.0, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 9.4, pz: TOWER_ALPHA_POS.z, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 13.0, pz: TOWER_ALPHA_POS.z, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 20.2, pz: TOWER_ALPHA_POS.z, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { px: TOWER_ALPHA_POS.x - 8.0, y: 31.0, pz: TOWER_ALPHA_POS.z, dx: -1, dz: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
     ];
 
     // Also discover solid opaque walls automatically inside all 4 GLB houses!
@@ -774,9 +784,9 @@ export class WorldDecorator {
       { x: -76.7, y: 1.38, z: 64.2, cx: -85, cz: 60 },   // Kitchen marble counter
       { x: 93.0, y: 1.38, z: 31.5, cx: 105, cz: 35 },
       { x: 91.0, y: 5.15, z: 27.0, cx: 105, cz: 35 },
-      { x: -16.8, y: 1.34, z: -151.0, cx: 0, cz: -140 },
-      { x: -1.2, y: 1.44, z: 2.5, cx: 0, cz: 0 },
-      { x: -5.0, y: 11.9, z: 0.0, cx: 0, cz: 0 }
+      { x: SCHOOL_POS.x - 16.8, y: 1.34, z: SCHOOL_POS.z - 11.0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { x: TOWER_ALPHA_POS.x - 1.2, y: 1.44, z: TOWER_ALPHA_POS.z + 2.5, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { x: TOWER_ALPHA_POS.x - 5.0, y: 11.9, z: TOWER_ALPHA_POS.z, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
     ];
 
     for (let i = 0; i < ceramicSpots.length && ceramicProps.length > 0; i++) {
@@ -795,10 +805,10 @@ export class WorldDecorator {
     const chairSpots = [
       { x: -87.2, y: 0.45, z: 62.5, rot: -0.7, cx: -85, cz: 60 },
       { x: 92.0, y: 4.55, z: 39.0, rot: Math.PI / 2, cx: 105, cz: 35 },
-      { x: -19.5, y: 0.5, z: -151, rot: 0.4, cx: 0, cz: -140 },
+      { x: SCHOOL_POS.x - 19.5, y: 0.5, z: SCHOOL_POS.z - 11.0, rot: 0.4, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
       { x: 93.0, y: 4.35, z: -38.0, rot: -0.5, cx: 105, cz: -35 },
-      { x: -8.2, y: 0.5, z: -1.5, rot: 0.6, cx: 0, cz: 0 },
-      { x: -8.5, y: 7.55, z: 2.0, rot: 0.8, cx: 0, cz: 0 }
+      { x: TOWER_ALPHA_POS.x - 8.2, y: 0.5, z: TOWER_ALPHA_POS.z - 1.5, rot: 0.6, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { x: TOWER_ALPHA_POS.x - 8.5, y: 7.55, z: TOWER_ALPHA_POS.z + 2.0, rot: 0.8, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
     ];
     for (const cs of chairSpots) {
       const grp = this.createCullGroup(cs.cx, cs.cz, 65);
@@ -816,21 +826,21 @@ export class WorldDecorator {
         { x: -78.0, y: 0.45, z: 54.5, rot: -Math.PI / 2, cx: -85, cz: 60 },
         { x: -93.0, y: 0.45, z: 59.5, rot: Math.PI / 2, cx: -85, cz: 60 },
         { x: -87.0, y: 0.45, z: 53.6, rot: 0, cx: -85, cz: 60 },
-        // School (0, -140)
-        { x: -14.0, y: 0.5, z: -156.0, rot: 0, cx: 0, cz: -140 },
-        { x: -20.0, y: 0.5, z: -156.0, rot: 0, cx: 0, cz: -140 },
-        { x: -18.0, y: 4.5, z: -134.0, rot: 0, cx: 0, cz: -140 },
-        { x: 14.0, y: 4.5, z: -134.0, rot: Math.PI, cx: 0, cz: -140 },
+        // School
+        { x: SCHOOL_POS.x - 14.0, y: 0.5, z: SCHOOL_POS.z - 16.0, rot: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+        { x: SCHOOL_POS.x - 20.0, y: 0.5, z: SCHOOL_POS.z - 16.0, rot: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+        { x: SCHOOL_POS.x - 18.0, y: 4.5, z: SCHOOL_POS.z + 6.0, rot: 0, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+        { x: SCHOOL_POS.x + 14.0, y: 4.5, z: SCHOOL_POS.z + 6.0, rot: Math.PI, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
         // Police Station (+105, -35)
         { x: 95.0, y: 0.5, z: -46.0, rot: 0, cx: 105, cz: -35 },
         { x: 98.0, y: 4.35, z: -42.0, rot: 0, cx: 105, cz: -35 },
         // Hospital (+105, +35)
         { x: 91.5, y: 4.55, z: 42.0, rot: 0, cx: 105, cz: 35 },
         { x: 101.0, y: 0.5, z: 22.0, rot: 0, cx: 105, cz: 35 },
-        // Tower Alpha (0, 0)
-        { x: -8.0, y: 7.55, z: -8.5, rot: 0, cx: 0, cz: 0 },
-        { x: -8.0, y: 11.15, z: -8.5, rot: 0, cx: 0, cz: 0 },
-        { x: -8.0, y: 18.35, z: -8.5, rot: 0, cx: 0, cz: 0 }
+        // Tower Alpha
+        { x: TOWER_ALPHA_POS.x - 8.0, y: 7.55, z: TOWER_ALPHA_POS.z - 8.5, rot: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+        { x: TOWER_ALPHA_POS.x - 8.0, y: 11.15, z: TOWER_ALPHA_POS.z - 8.5, rot: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+        { x: TOWER_ALPHA_POS.x - 8.0, y: 18.35, z: TOWER_ALPHA_POS.z - 8.5, rot: 0, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
       ];
 
       for (let i = 0; i < retroSpots.length && props.length > 0; i++) {
@@ -867,17 +877,17 @@ export class WorldDecorator {
       { tpl: 'food_fish', x: 95.5, y: 1.26, z: 35.0 },
       { tpl: 'food_fried_meat', x: 91.0, y: 5.18, z: 27.0 },
       { tpl: 'food_fried_ham', x: 91.0, y: 5.12, z: 37.0 },
-      // Inside Huge Building (Tower Alpha 0, 0): Reception Lobby & Multi-Floor Offices + Boardrooms
-      { tpl: 'food_fried_meat', x: -2.5, y: 1.46, z: 2.5 },
-      { tpl: 'food_ham', x: -7.0, y: 4.72, z: -6.0 },
-      { tpl: 'food_fish', x: -7.0, y: 8.32, z: 0.0 },
-      { tpl: 'food_fried_ham', x: -5.0, y: 11.94, z: 0.0 },
-      { tpl: 'food_meat', x: -2.0, y: 15.52, z: 6.0 },
-      { tpl: 'food_fried_meat', x: -7.0, y: 19.12, z: -6.0 },
-      { tpl: 'food_fried_ham', x: -5.0, y: 22.74, z: 0.0 },
-      { tpl: 'food_ham', x: -7.0, y: 26.32, z: 0.0 },
-      { tpl: 'food_fish', x: -2.0, y: 29.92, z: 6.0 },
-      { tpl: 'food_fried_meat', x: -5.0, y: 33.54, z: 0.0 },
+      // Inside Huge Building (Tower Alpha): Reception Lobby & Multi-Floor Offices + Boardrooms
+      { tpl: 'food_fried_meat', x: TOWER_ALPHA_POS.x - 2.5, y: 1.46, z: TOWER_ALPHA_POS.z + 2.5 },
+      { tpl: 'food_ham', x: TOWER_ALPHA_POS.x - 7.0, y: 4.72, z: TOWER_ALPHA_POS.z - 6.0 },
+      { tpl: 'food_fish', x: TOWER_ALPHA_POS.x - 7.0, y: 8.32, z: TOWER_ALPHA_POS.z },
+      { tpl: 'food_fried_ham', x: TOWER_ALPHA_POS.x - 5.0, y: 11.94, z: TOWER_ALPHA_POS.z },
+      { tpl: 'food_meat', x: TOWER_ALPHA_POS.x - 2.0, y: 15.52, z: TOWER_ALPHA_POS.z + 6.0 },
+      { tpl: 'food_fried_meat', x: TOWER_ALPHA_POS.x - 7.0, y: 19.12, z: TOWER_ALPHA_POS.z - 6.0 },
+      { tpl: 'food_fried_ham', x: TOWER_ALPHA_POS.x - 5.0, y: 22.74, z: TOWER_ALPHA_POS.z },
+      { tpl: 'food_ham', x: TOWER_ALPHA_POS.x - 7.0, y: 26.32, z: TOWER_ALPHA_POS.z },
+      { tpl: 'food_fish', x: TOWER_ALPHA_POS.x - 2.0, y: 29.92, z: TOWER_ALPHA_POS.z + 6.0 },
+      { tpl: 'food_fried_meat', x: TOWER_ALPHA_POS.x - 5.0, y: 33.54, z: TOWER_ALPHA_POS.z },
       // Police Station (-35) Detective Desk Rations
       { tpl: 'food_meat', x: 105.2, y: 1.29, z: -37.0 }
     ];
@@ -1051,10 +1061,11 @@ export class WorldDecorator {
       ) {
         return false;
       }
-      // Clear front approaches of Hospital, Police, School & 2BHK House
+      // Clear front approaches of Hospital, Police, School, Tower Alpha Plaza & 2BHK House
       if (x > 74 && x < 86 && z > 22 && z < 48) return false;
       if (x > 74 && x < 86 && z > -48 && z < -22) return false;
-      if (x > -18 && x < 18 && z > -128 && z < -114) return false;
+      if (x > SCHOOL_POS.x - 20 && x < SCHOOL_POS.x + 20 && z > SCHOOL_POS.z + 12 && z < SCHOOL_POS.z + 28) return false;
+      if (x > TOWER_ALPHA_POS.x - 20 && x < TOWER_ALPHA_POS.x + 20 && z > TOWER_ALPHA_POS.z - 16 && z < TOWER_ALPHA_POS.z + 32) return false;
       if (x > -95 && x < -81 && z > 66 && z < 76) return false;
       return true;
     };
@@ -1103,8 +1114,13 @@ export class WorldDecorator {
       [88, 62], [102, 62], [118, 62], [136, 54], [138, 36], [136, 18],
       // Police Station perimeter (+105, -35)
       [88, -60], [104, -60], [122, -60], [134, -46], [136, -24], [134, -14],
-      // School Campus lawn (0, -140)
-      [-36, -132], [-44, -148], [-34, -166], [36, -132], [44, -148], [34, -166], [-18, -170], [18, -170],
+      // Relocated Tower Alpha Perimeter Parkland
+      [TOWER_ALPHA_POS.x - 20, TOWER_ALPHA_POS.z - 18], [TOWER_ALPHA_POS.x + 20, TOWER_ALPHA_POS.z - 18],
+      [TOWER_ALPHA_POS.x + 22, TOWER_ALPHA_POS.z + 14], [TOWER_ALPHA_POS.x - 20, TOWER_ALPHA_POS.z + 14],
+      // Relocated School Campus lawn
+      [SCHOOL_POS.x - 32, SCHOOL_POS.z + 8], [SCHOOL_POS.x - 32, SCHOOL_POS.z - 14],
+      [SCHOOL_POS.x + 30, SCHOOL_POS.z + 8], [SCHOOL_POS.x + 30, SCHOOL_POS.z - 14],
+      [SCHOOL_POS.x - 16, SCHOOL_POS.z - 26], [SCHOOL_POS.x + 16, SCHOOL_POS.z - 26],
       // 2BHK Residential West neighborhood (-85, +60)
       [-76, 82], [-96, 80], [-102, 42], [-78, 42], [-146, 58], [-148, 86]
     ];
@@ -1219,25 +1235,25 @@ export class WorldDecorator {
       hospStairs.position.set(82.0, 0.2, 35.0);
       this.scene.add(hospStairs);
 
-      // School South Entry Steps (0, -121.0)
+      // School South Entry Steps
       const schStairs = stepsStone.object.clone(true);
       schStairs.scale.x *= 2.8;
       schStairs.scale.y *= 0.72;
-      schStairs.position.set(0, 0.2, -121.0);
+      schStairs.position.set(SCHOOL_POS.x, 0.2, SCHOOL_POS.z + 19.0);
       this.scene.add(schStairs);
 
       // Tower Alpha South & West Entry Steps flush on Plaza surface (y=0.22)
       const twrSouthStairs = stepsStone.object.clone(true);
       twrSouthStairs.scale.x *= 2.6;
       twrSouthStairs.scale.y *= 0.68;
-      twrSouthStairs.position.set(0, 0.22, 13.0);
+      twrSouthStairs.position.set(TOWER_ALPHA_POS.x, 0.22, TOWER_ALPHA_POS.z + 13.0);
       this.scene.add(twrSouthStairs);
 
       const twrWestStairs = stepsStone.object.clone(true);
       twrWestStairs.scale.x *= 2.6;
       twrWestStairs.scale.y *= 0.68;
       twrWestStairs.rotation.y = Math.PI / 2;
-      twrWestStairs.position.set(-13.0, 0.22, 0);
+      twrWestStairs.position.set(TOWER_ALPHA_POS.x - 13.0, 0.22, TOWER_ALPHA_POS.z);
       this.scene.add(twrWestStairs);
 
       // Raised West Porch Access Staircase for house_with_interior (-85, 26 -> West open porch X=-89.9, Z=26.2, y=1.38)
@@ -1283,15 +1299,15 @@ export class WorldDecorator {
         // Police Station West Double Doors (X: 87, Z: -35)
         { x: 87.55, y: 0.49, z: -37.1, rot: 0.12, cx: 105, cz: -35 },
         { x: 87.55, y: 0.49, z: -32.9, rot: -0.12, cx: 105, cz: -35 },
-        // School Front Double Doors (X: 0, Z: -122)
-        { x: -1.95, y: 0.49, z: -122.55, rot: 1.42, cx: 0, cz: -140 },
-        { x: 1.95, y: 0.49, z: -122.55, rot: -1.42, cx: 0, cz: -140 },
-        // Tower Alpha Lobby South Double Doors (X: 0, Z: 12)
-        { x: -2.05, y: 0.49, z: 11.4, rot: 1.45, cx: 0, cz: 0 },
-        { x: 2.05, y: 0.49, z: 11.4, rot: -1.45, cx: 0, cz: 0 },
-        // Tower Alpha Lobby West Double Doors (X: -12, Z: 0)
-        { x: -11.4, y: 0.49, z: -2.05, rot: 0.12, cx: 0, cz: 0 },
-        { x: -11.4, y: 0.49, z: 2.05, rot: -0.12, cx: 0, cz: 0 }
+        // School Front Double Doors
+        { x: SCHOOL_POS.x - 1.95, y: 0.49, z: SCHOOL_POS.z + 17.45, rot: 1.42, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+        { x: SCHOOL_POS.x + 1.95, y: 0.49, z: SCHOOL_POS.z + 17.45, rot: -1.42, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+        // Tower Alpha Lobby South Double Doors
+        { x: TOWER_ALPHA_POS.x - 2.05, y: 0.49, z: TOWER_ALPHA_POS.z + 11.4, rot: 1.45, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+        { x: TOWER_ALPHA_POS.x + 2.05, y: 0.49, z: TOWER_ALPHA_POS.z + 11.4, rot: -1.45, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+        // Tower Alpha Lobby West Double Doors
+        { x: TOWER_ALPHA_POS.x - 11.4, y: 0.49, z: TOWER_ALPHA_POS.z - 2.05, rot: 0.12, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+        { x: TOWER_ALPHA_POS.x - 11.4, y: 0.49, z: TOWER_ALPHA_POS.z + 2.05, rot: -0.12, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
       ];
       for (const e of doorEntries) {
         const d = doorFront.object.clone(true);
@@ -1316,15 +1332,15 @@ export class WorldDecorator {
       { y: 4.54, swingX: 110.65, swingZ: 32.35, swingRot: Math.PI / 2 + 0.12, cx: 105, cz: 35 },
       // Police Station (+105, -35): Armory Door
       { y: 0.49, swingX: 110.65, swingZ: -28.65, swingRot: 0.12, cx: 105, cz: -35 },
-      // School (0, -140): Classroom 1 & Science Lab Hall Doors + Principal Door
-      { y: 0.49, swingX: -4.15, swingZ: -129.35, swingRot: 0.12, cx: 0, cz: -140 },
-      { y: 0.49, swingX: 4.15, swingZ: -129.35, swingRot: -0.12, cx: 0, cz: -140 },
-      { y: 0.49, swingX: -8.85, swingZ: -143.65, swingRot: Math.PI / 2 - 0.12, cx: 0, cz: -140 },
-      // Tower Alpha (0, 0): Stairwell Fire Doors F0..F3
-      { y: 0.49, swingX: 4.65, swingZ: -3.8, swingRot: 0.14, cx: 0, cz: 0 },
-      { y: 3.87, swingX: 4.65, swingZ: -3.8, swingRot: 0.14, cx: 0, cz: 0 },
-      { y: 7.47, swingX: 4.65, swingZ: -3.8, swingRot: 0.14, cx: 0, cz: 0 },
-      { y: 11.07, swingX: 4.65, swingZ: -3.8, swingRot: 0.14, cx: 0, cz: 0 }
+      // School: Classroom 1 & Science Lab Hall Doors + Principal Door
+      { y: 0.49, swingX: SCHOOL_POS.x - 4.15, swingZ: SCHOOL_POS.z + 10.65, swingRot: 0.12, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { y: 0.49, swingX: SCHOOL_POS.x + 4.15, swingZ: SCHOOL_POS.z + 10.65, swingRot: -0.12, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      { y: 0.49, swingX: SCHOOL_POS.x - 8.85, swingZ: SCHOOL_POS.z - 3.65, swingRot: Math.PI / 2 - 0.12, cx: SCHOOL_POS.x, cz: SCHOOL_POS.z },
+      // Tower Alpha: Stairwell Fire Doors F0..F3
+      { y: 0.49, swingX: TOWER_ALPHA_POS.x + 4.65, swingZ: TOWER_ALPHA_POS.z - 3.8, swingRot: 0.14, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { y: 3.87, swingX: TOWER_ALPHA_POS.x + 4.65, swingZ: TOWER_ALPHA_POS.z - 3.8, swingRot: 0.14, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { y: 7.47, swingX: TOWER_ALPHA_POS.x + 4.65, swingZ: TOWER_ALPHA_POS.z - 3.8, swingRot: 0.14, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z },
+      { y: 11.07, swingX: TOWER_ALPHA_POS.x + 4.65, swingZ: TOWER_ALPHA_POS.z - 3.8, swingRot: 0.14, cx: TOWER_ALPHA_POS.x, cz: TOWER_ALPHA_POS.z }
     ];
     for (const idoor of interiorDoorSpecs) {
       const grp = this.createCullGroup(idoor.cx, idoor.cz, 75);
@@ -1728,64 +1744,67 @@ export class WorldDecorator {
     mountOnWall(wallClock, polGrp, 114.0, 6.4, -37.0, 1, 0, 0.032, 0.16);
     mountOnWall(fireAlarm, polGrp, 105.0, 1.5, -45.0, 0, -1, 0.025, 0.08);
 
-    // ==================== 3. SCHOOL (0, -140) ====================
-    const schGrp = this.createCullGroup(0, -140, 75);
+    // ==================== 3. SCHOOL ====================
+    const sx = SCHOOL_POS.x;
+    const sz = SCHOOL_POS.z;
+    const sdz = sz - -140;
+    const schGrp = this.createCullGroup(sx, sz, 75);
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 3; col++) {
-        const dx = -20 + col * 4.2;
-        const dz = -135.8 + row * 3.2;
+        const dx = sx - 20 + col * 4.2;
+        const dz = -135.8 + sdz + row * 3.2;
         placeClone(schoolDesk, schGrp, dx, 0.5, dz, 0, 1.15, [0.9, 0.85, 0.65]);
         placeClone(schoolChair, schGrp, dx, 0.5, dz + 0.68, Math.PI, 1.02);
         if ((row + col) % 2 === 0) placeClone(notepads, schGrp, dx - 0.12, 1.28, dz, 0.1, 0.9);
         if (row === 1 && col === 1) placeClone(booksSet, schGrp, dx + 0.14, 1.28, dz, 0, 0.9);
       }
     }
-    placeClone(officeChair, schGrp, -14.0, 0.5, -140.5, 0, 1.05);
-    placeClone(laptop, schGrp, -14.0, 1.35, -139.6, Math.PI, 1.0);
-    placeClone(officeChair, schGrp, -16.0, 0.5, -152.1, 0, 1.05);
-    placeComputerRig(schGrp, -16.0, 1.30, -151.0, Math.PI);
-    placeClone(bookshelf, schGrp, -23.6, 0.5, -154.0, Math.PI / 2, 1.1, [1.02, 2.25, 0.64]);
-    placeClone(bookshelf, schGrp, -14.0, 4.55, -151.5, 0, 1.15, [1.07, 2.35, 0.67]);
-    placeClone(bookshelf, schGrp, -11.5, 4.55, -151.5, 0, 1.15, [1.07, 2.35, 0.67]);
-    placeClone(plant, schGrp, -2.4, 0.5, -124.2, 0, 1.15);
-    placeClone(plant, schGrp, 2.4, 0.5, -124.2, 0, 1.15);
-    // Round 2 School Props: Hallway, Classroom, Science Lab (3 lab tables at X=14.5), Principal, F2 Library
-    placeClone(doormat, schGrp, 0, 0.502, -123.0, 0, 1.3);
-    placeClone(wetFloorSign, schGrp, -1.5, 0.5, -127.0, 0.4, 1.0);
-    placeClone(trashcan, schGrp, 2.5, 0.5, -128.0, 0, 1.0);
-    placeClone(trashcan, schGrp, -23.8, 0.5, -138.0, 0, 1.0);
-    placeClone(bench, schGrp, -2.6, 0.5, -135.0, Math.PI / 2, 1.0);
-    placeClone(bench, schGrp, 2.6, 0.5, -135.0, -Math.PI / 2, 1.0);
-    placeClone(football, schGrp, -22.2, 0.5, -125.0, 0.3, 1.1);
+    placeClone(officeChair, schGrp, sx - 14.0, 0.5, -140.5 + sdz, 0, 1.05);
+    placeClone(laptop, schGrp, sx - 14.0, 1.35, -139.6 + sdz, Math.PI, 1.0);
+    placeClone(officeChair, schGrp, sx - 16.0, 0.5, -152.1 + sdz, 0, 1.05);
+    placeComputerRig(schGrp, sx - 16.0, 1.30, -151.0 + sdz, Math.PI);
+    placeClone(bookshelf, schGrp, sx - 23.6, 0.5, -154.0 + sdz, Math.PI / 2, 1.1, [1.02, 2.25, 0.64]);
+    placeClone(bookshelf, schGrp, sx - 14.0, 4.55, -151.5 + sdz, 0, 1.15, [1.07, 2.35, 0.67]);
+    placeClone(bookshelf, schGrp, sx - 11.5, 4.55, -151.5 + sdz, 0, 1.15, [1.07, 2.35, 0.67]);
+    placeClone(plant, schGrp, sx - 2.4, 0.5, -124.2 + sdz, 0, 1.15);
+    placeClone(plant, schGrp, sx + 2.4, 0.5, -124.2 + sdz, 0, 1.15);
+    // Round 2 School Props: Hallway, Classroom, Science Lab (3 lab tables at X=+14.5), Principal, F2 Library
+    placeClone(doormat, schGrp, sx, 0.502, -123.0 + sdz, 0, 1.3);
+    placeClone(wetFloorSign, schGrp, sx - 1.5, 0.5, -127.0 + sdz, 0.4, 1.0);
+    placeClone(trashcan, schGrp, sx + 2.5, 0.5, -128.0 + sdz, 0, 1.0);
+    placeClone(trashcan, schGrp, sx - 23.8, 0.5, -138.0 + sdz, 0, 1.0);
+    placeClone(bench, schGrp, sx - 2.6, 0.5, -135.0 + sdz, Math.PI / 2, 1.0);
+    placeClone(bench, schGrp, sx + 2.6, 0.5, -135.0 + sdz, -Math.PI / 2, 1.0);
+    placeClone(football, schGrp, sx - 22.2, 0.5, -125.0 + sdz, 0.3, 1.1);
     // Principal Office
-    placeClone(deskLamp, schGrp, -16.8, 1.30, -151.2, 0.5, 1.0);
-    placeClone(stationery, schGrp, -15.3, 1.30, -150.8, 0.2, 1.0);
-    placeClone(booksSet, schGrp, -15.4, 1.30, -151.4, -0.3, 1.0);
-    placeClone(coatRack, schGrp, -23.0, 0.5, -145.0, 0, 1.0);
-    // Science Lab (X: +3.5..+25): 3 tables at X=14.5, Z=-137, -132.8, -128.6
-    for (const lz of [-137.0, -132.8, -128.6]) {
-      const labTopY = this.raycastFloor(14.5, lz, 2.6, 2.2) ?? 1.37;
-      placeClone(chemistrySet, schGrp, 14.5, labTopY, lz, 0, 1.05);
-      placeClone(notepads, schGrp, 13.4, labTopY, lz + 0.1, 0.2, 0.9);
-      placeClone(metalStool, schGrp, 12.6, 0.5, lz, Math.PI / 2, 1.0);
-      placeClone(metalStool, schGrp, 16.4, 0.5, lz, -Math.PI / 2, 1.0);
+    placeClone(deskLamp, schGrp, sx - 16.8, 1.30, -151.2 + sdz, 0.5, 1.0);
+    placeClone(stationery, schGrp, sx - 15.3, 1.30, -150.8 + sdz, 0.2, 1.0);
+    placeClone(booksSet, schGrp, sx - 15.4, 1.30, -151.4 + sdz, -0.3, 1.0);
+    placeClone(coatRack, schGrp, sx - 23.0, 0.5, -145.0 + sdz, 0, 1.0);
+    // Science Lab: 3 tables at X=+14.5, Z=-137, -132.8, -128.6
+    for (const lz of [-137.0 + sdz, -132.8 + sdz, -128.6 + sdz]) {
+      const labTopY = this.raycastFloor(sx + 14.5, lz, 2.6, 2.2) ?? 1.37;
+      placeClone(chemistrySet, schGrp, sx + 14.5, labTopY, lz, 0, 1.05);
+      placeClone(notepads, schGrp, sx + 13.4, labTopY, lz + 0.1, 0.2, 0.9);
+      placeClone(metalStool, schGrp, sx + 12.6, 0.5, lz, Math.PI / 2, 1.0);
+      placeClone(metalStool, schGrp, sx + 16.4, 0.5, lz, -Math.PI / 2, 1.0);
     }
-    placeClone(steelShelves, schGrp, 24.0, 0.5, -132.0, -Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
-    placeClone(steelShelves, schGrp, 24.0, 0.5, -133.5, -Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
-    placeClone(trashcan, schGrp, 23.5, 0.5, -124.5, 0, 1.0);
-    // F2 Library tables (X=-17.5, -12.5, -7.5, Z=-133)
-    for (const tx of [-17.5, -12.5, -7.5]) {
-      const libTopY = this.raycastFloor(tx, -133.0, 6.4, 2.2) ?? 5.33;
-      placeClone(booksSet, schGrp, tx - 0.3, libTopY, -133.0, 0, 1.05);
-      placeClone(deskLamp, schGrp, tx + 0.35, libTopY, -133.1, -0.3, 1.0);
-      placeClone(schoolChair, schGrp, tx, 4.55, -131.8, Math.PI, 1.0);
-      placeClone(schoolChair, schGrp, tx, 4.55, -134.2, 0, 1.0);
+    placeClone(steelShelves, schGrp, sx + 24.0, 0.5, -132.0 + sdz, -Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
+    placeClone(steelShelves, schGrp, sx + 24.0, 0.5, -133.5 + sdz, -Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
+    placeClone(trashcan, schGrp, sx + 23.5, 0.5, -124.5 + sdz, 0, 1.0);
+    // F2 Library tables
+    for (const txOff of [-17.5, -12.5, -7.5]) {
+      const libTopY = this.raycastFloor(sx + txOff, -133.0 + sdz, 6.4, 2.2) ?? 5.33;
+      placeClone(booksSet, schGrp, sx + txOff - 0.3, libTopY, -133.0 + sdz, 0, 1.05);
+      placeClone(deskLamp, schGrp, sx + txOff + 0.35, libTopY, -133.1 + sdz, -0.3, 1.0);
+      placeClone(schoolChair, schGrp, sx + txOff, 4.55, -131.8 + sdz, Math.PI, 1.0);
+      placeClone(schoolChair, schGrp, sx + txOff, 4.55, -134.2 + sdz, 0, 1.0);
     }
-    placeClone(projectorScreen, schGrp, -12.5, 4.55, -141.0, 0, 1.15);
-    mountOnWall(wallClock, schGrp, -14.0, 2.8, -138.0, 0, -1, 0.032, 0.16);
-    mountOnWall(wallClock, schGrp, 14.5, 2.8, -135.0, 1, 0, 0.032, 0.16);
-    mountOnWall(wallClock, schGrp, -12.5, 6.7, -145.0, 0, -1, 0.032, 0.16);
-    mountOnWall(fireAlarm, schGrp, -0.5, 1.5, -128.0, -1, 0, 0.025, 0.08);
+    placeClone(projectorScreen, schGrp, sx - 12.5, 4.55, -141.0 + sdz, 0, 1.15);
+    mountOnWall(wallClock, schGrp, sx - 14.0, 2.8, -138.0 + sdz, 0, -1, 0.032, 0.16);
+    mountOnWall(wallClock, schGrp, sx + 14.5, 2.8, -135.0 + sdz, 1, 0, 0.032, 0.16);
+    mountOnWall(wallClock, schGrp, sx - 12.5, 6.7, -145.0 + sdz, 0, -1, 0.032, 0.16);
+    mountOnWall(fireAlarm, schGrp, sx - 0.5, 1.5, -128.0 + sdz, -1, 0, 0.025, 0.08);
 
     // ==================== 4. 2BHK HOUSE (-85, 60) ====================
     const h2Grp = this.createCullGroup(-85, 60, 60);
@@ -1837,48 +1856,50 @@ export class WorldDecorator {
     placeClone(plunger, h2Grp, -82.6, 0.45, 55.0, 0, 1.0);
     mountOnWall(wallClock, h2Grp, -90.0, 2.25, 63.5, 0, -1, 0.032, 0.16);
 
-    // ==================== 5. TOWER ALPHA (0, 0) — Ground + ALL 9 Upper Floors + Rooftop ====================
-    const twrGrp = this.createCullGroup(0, 0, 75);
-    placeClone(sofa, twrGrp, -8.0, 0.5, -5.0, Math.PI / 2, 1.15, [2.4, 1.1, 1.2]);
-    placeClone(plant, twrGrp, -9.8, 0.5, 9.5, 0, 1.2);
-    placeClone(plant, twrGrp, 9.8, 0.5, 9.5, 0, 1.2);
-    placeComputerRig(twrGrp, -2.5, 1.44, 2.5, 0);
-    placeClone(officeChair, twrGrp, -2.5, 0.5, 1.4, 0, 1.05);
-    placeClone(secCam, twrGrp, -10.5, 3.3, 10.5, Math.PI * 0.75, 1.0);
-    placeClone(doormat, twrGrp, 0, 0.502, 10.6, 0, 1.35);
-    placeClone(doormat, twrGrp, -10.6, 0.502, 0, Math.PI / 2, 1.35);
-    placeClone(wetFloorSign, twrGrp, -1.6, 0.5, 7.8, 0.4, 1.0);
-    placeClone(trashcan, twrGrp, -3.9, 0.5, 2.5, 0, 1.0);
-    placeClone(coatRack, twrGrp, 2.6, 0.5, 9.5, 0, 1.0);
-    placeClone(vase, twrGrp, -1.3, 1.44, 2.5, 0, 1.0);
-    placeClone(radio, twrGrp, -3.5, 1.44, 2.4, -0.3, 1.0);
-    mountOnWall(wallClock, twrGrp, 0, 2.7, -8.0, 0, -1, 0.032, 0.16);
-    mountOnWall(fireAlarm, twrGrp, -8.0, 1.5, -5.0, -1, 0, 0.025, 0.08);
+    // ==================== 5. TOWER ALPHA — Ground + ALL 9 Upper Floors + Rooftop ====================
+    const twx = TOWER_ALPHA_POS.x;
+    const twz = TOWER_ALPHA_POS.z;
+    const twrGrp = this.createCullGroup(twx, twz, 75);
+    placeClone(sofa, twrGrp, twx - 8.0, 0.5, twz - 5.0, Math.PI / 2, 1.15, [2.4, 1.1, 1.2]);
+    placeClone(plant, twrGrp, twx - 9.8, 0.5, twz + 9.5, 0, 1.2);
+    placeClone(plant, twrGrp, twx + 9.8, 0.5, twz + 9.5, 0, 1.2);
+    placeComputerRig(twrGrp, twx - 2.5, 1.44, twz + 2.5, 0);
+    placeClone(officeChair, twrGrp, twx - 2.5, 0.5, twz + 1.4, 0, 1.05);
+    placeClone(secCam, twrGrp, twx - 10.5, 3.3, twz + 10.5, Math.PI * 0.75, 1.0);
+    placeClone(doormat, twrGrp, twx, 0.502, twz + 10.6, 0, 1.35);
+    placeClone(doormat, twrGrp, twx - 10.6, 0.502, twz, Math.PI / 2, 1.35);
+    placeClone(wetFloorSign, twrGrp, twx - 1.6, 0.5, twz + 7.8, 0.4, 1.0);
+    placeClone(trashcan, twrGrp, twx - 3.9, 0.5, twz + 2.5, 0, 1.0);
+    placeClone(coatRack, twrGrp, twx + 2.6, 0.5, twz + 9.5, 0, 1.0);
+    placeClone(vase, twrGrp, twx - 1.3, 1.44, twz + 2.5, 0, 1.0);
+    placeClone(radio, twrGrp, twx - 3.5, 1.44, twz + 2.4, -0.3, 1.0);
+    mountOnWall(wallClock, twrGrp, twx, 2.7, twz - 8.0, 0, -1, 0.032, 0.16);
+    mountOnWall(fireAlarm, twrGrp, twx - 8.0, 1.5, twz - 5.0, -1, 0, 0.025, 0.08);
 
     // Populate ALL 9 Upper Floors (F1..F9) using exact raycastFloor slab heights!
     const officeDeskCoords = [
-      { x: -7.0, z: -6.0 },
-      { x: -7.0, z: 0.0 },
-      { x: -7.0, z: 6.0 },
-      { x: -2.0, z: 6.0 }
+      { x: twx - 7.0, z: twz - 6.0 },
+      { x: twx - 7.0, z: twz },
+      { x: twx - 7.0, z: twz + 6.0 },
+      { x: twx - 2.0, z: twz + 6.0 }
     ];
     for (let f = 1; f <= 9; f++) {
-      // Probe open carpet floor (-0.5, -7.5) clear of desks/tables/chairs so fy never snaps onto furniture!
-      const fy = this.raycastFloor(-0.5, -7.5, f * 3.6 + 1.2, 1.6) ?? (f * 3.6 + 0.34);
+      // Probe open carpet floor clear of desks/tables/chairs so fy never snaps onto furniture!
+      const fy = this.raycastFloor(twx - 0.5, twz - 7.5, f * 3.6 + 1.2, 1.6) ?? (f * 3.6 + 0.34);
       if (f % 3 === 0) {
         // Executive Conference Floor (F3, F6, F9) — Conference table (-5, 0)
-        const tableTopY = this.raycastFloor(-5.0, 0.0, fy + 1.5, 1.5) ?? (fy + 0.77);
-        placeClone(projectorScreen, twrGrp, -5.0, fy, -6.5, 0, 1.15, [1.6, 2.05, 0.35]);
-        placeClone(coffeeCart, twrGrp, 0.5, fy, -6.5, -Math.PI / 2, 1.0, [1.2, 1.05, 0.7]);
-        placeClone(booksSet, twrGrp, -5.0, tableTopY, 0.8, 0, 1.0);
-        placeClone(notepads, twrGrp, -5.2, tableTopY, -1.2, 0.2, 1.0);
-        placeClone(notepads, twrGrp, -4.8, tableTopY, 1.8, -0.2, 1.0);
-        placeClone(plant, twrGrp, -10.2, fy, -9.8, 0, 1.15);
-        for (const cz of [-2.0, 0.0, 2.0]) {
-          placeClone(officeChair, twrGrp, -6.8, fy, cz, Math.PI / 2, 1.0, [0.55, 0.95, 0.55]);
-          placeClone(officeChair, twrGrp, -3.2, fy, cz, -Math.PI / 2, 1.0, [0.55, 0.95, 0.55]);
+        const tableTopY = this.raycastFloor(twx - 5.0, twz, fy + 1.5, 1.5) ?? (fy + 0.77);
+        placeClone(projectorScreen, twrGrp, twx - 5.0, fy, twz - 6.5, 0, 1.15, [1.6, 2.05, 0.35]);
+        placeClone(coffeeCart, twrGrp, twx + 0.5, fy, twz - 6.5, -Math.PI / 2, 1.0, [1.2, 1.05, 0.7]);
+        placeClone(booksSet, twrGrp, twx - 5.0, tableTopY, twz + 0.8, 0, 1.0);
+        placeClone(notepads, twrGrp, twx - 5.2, tableTopY, twz - 1.2, 0.2, 1.0);
+        placeClone(notepads, twrGrp, twx - 4.8, tableTopY, twz + 1.8, -0.2, 1.0);
+        placeClone(plant, twrGrp, twx - 10.2, fy, twz - 9.8, 0, 1.15);
+        for (const czOff of [-2.0, 0.0, 2.0]) {
+          placeClone(officeChair, twrGrp, twx - 6.8, fy, twz + czOff, Math.PI / 2, 1.0, [0.55, 0.95, 0.55]);
+          placeClone(officeChair, twrGrp, twx - 3.2, fy, twz + czOff, -Math.PI / 2, 1.0, [0.55, 0.95, 0.55]);
         }
-        mountOnWall(wallClock, twrGrp, -6.0, fy + 2.2, 0.0, -1, 0, 0.032, 0.16);
+        mountOnWall(wallClock, twrGrp, twx - 6.0, fy + 2.2, twz, -1, 0, 0.032, 0.16);
       } else {
         // Office Workstations (F1, F2, F4, F5, F7, F8) — Desk top sits at fy + 0.755
         for (let di = 0; di < officeDeskCoords.length; di++) {
@@ -1895,19 +1916,19 @@ export class WorldDecorator {
           if (di === 2) placeClone(notepads, twrGrp, dc.x - 0.35, deskTop, dc.z, -0.2, 0.95);
           if (di === 3) placeClone(booksSet, twrGrp, dc.x + 0.35, deskTop, dc.z - 0.15, 0, 0.95);
         }
-        placeClone(trashcan, twrGrp, -8.5, fy, 6.2, 0, 0.95);
-        placeClone(bookshelf, twrGrp, -11.0, fy, -9.0, Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
-        if (f % 2 === 1) mountOnWall(fireAlarm, twrGrp, -6.0, fy + 1.4, -4.0, -1, 0, 0.025, 0.08);
-        else mountOnWall(wallClock, twrGrp, -6.0, fy + 2.2, 2.0, -1, 0, 0.032, 0.16);
+        placeClone(trashcan, twrGrp, twx - 8.5, fy, twz + 6.2, 0, 0.95);
+        placeClone(bookshelf, twrGrp, twx - 11.0, fy, twz - 9.0, Math.PI / 2, 1.0, [0.93, 2.05, 0.58]);
+        if (f % 2 === 1) mountOnWall(fireAlarm, twrGrp, twx - 6.0, fy + 1.4, twz - 4.0, -1, 0, 0.025, 0.08);
+        else mountOnWall(wallClock, twrGrp, twx - 6.0, fy + 2.2, twz + 2.0, -1, 0, 0.032, 0.16);
       }
     }
     // Tower Alpha Rooftop (helipad West + shed East)
-    const twrRoofY = this.raycastFloor(5.0, 7.0, 38.5, 4.0) ?? 36.425;
-    placeClone(generator, twrGrp, 9.8, twrRoofY, -9.0, -0.5, 1.2, [1.0, 0.8, 0.65]);
-    placeClone(floodLights, twrGrp, 2.2, twrRoofY, -6.0, -Math.PI * 0.75, 1.0, [0.65, 1.9, 0.65]);
-    placeClone(floodLights, twrGrp, 2.2, twrRoofY, 6.0, -Math.PI * 0.25, 1.0, [0.65, 1.9, 0.65]);
-    placeClone(crowbar, twrGrp, 1.0, twrRoofY + 0.36, 9.2, 0.5, 1.0);
-    placeClone(ammoBox, twrGrp, 1.4, twrRoofY, 7.8, -0.4, 1.1);
+    const twrRoofY = this.raycastFloor(twx + 5.0, twz + 7.0, 38.5, 4.0) ?? 36.425;
+    placeClone(generator, twrGrp, twx + 9.8, twrRoofY, twz - 9.0, -0.5, 1.2, [1.0, 0.8, 0.65]);
+    placeClone(floodLights, twrGrp, twx + 2.2, twrRoofY, twz - 6.0, -Math.PI * 0.75, 1.0, [0.65, 1.9, 0.65]);
+    placeClone(floodLights, twrGrp, twx + 2.2, twrRoofY, twz + 6.0, -Math.PI * 0.25, 1.0, [0.65, 1.9, 0.65]);
+    placeClone(crowbar, twrGrp, twx + 1.0, twrRoofY + 0.36, twz + 9.2, 0.5, 1.0);
+    placeClone(ammoBox, twrGrp, twx + 1.4, twrRoofY, twz + 7.8, -0.4, 1.1);
 
     // ==================== 6. FURNISH ALL 4 GLB INTERIOR HOUSES ====================
     const furnishGLBHouse = (

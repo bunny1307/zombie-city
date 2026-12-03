@@ -1,0 +1,1388 @@
+import * as THREE from 'three';
+import { SpatialCollisionSystem } from './collision.ts';
+import { PlayerController } from './player.ts';
+import { InventorySystem } from './inventory.ts';
+import { ModelLoader } from './modelLoader.ts';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
+import { SCHOOL_POS } from './buildings/school.ts';
+
+export type ZombieRole = 'citizen' | 'protector' | 'demon';
+export type EnemyWeaponType = 'none' | 'pistol_rifle' | 'smg_pistol' | 'grenade';
+
+export interface ZombieRaycastHit {
+  zombie: ZombieEntity;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  distance: number;
+  isHeadshot: boolean;
+}
+
+interface DemonLevelConfig {
+  level: number;
+  demonHp: number;
+  demonSpeed: number;
+  demonMeleeDmg: number; // 0 for Level 1 (zero attacking)
+  demonWeapon: EnemyWeaponType;
+  protectorCount: number;
+  armedProtectorCount: number;
+  protectorHp: number;
+  protectorSpeed: number;
+  protectorMeleeDmg: number;
+}
+
+const TOTAL_CITIZEN_ZOMBIES = 90;
+const INITIAL_CITIZEN_BATCH = 20;
+const INITIAL_SPAWN_RADIUS_M = 50;
+const RUIN_CITIZEN_EXCLUSION_M = 30;
+const RUIN_PLAYER_TRIGGER_M = 20;
+
+const DEMON_LEVELS: DemonLevelConfig[] = [
+  { level: 1, demonHp: 250, demonSpeed: 2.2, demonMeleeDmg: 0, demonWeapon: 'none', protectorCount: 3, armedProtectorCount: 0, protectorHp: 120, protectorSpeed: 3.1, protectorMeleeDmg: 6 },
+  { level: 2, demonHp: 400, demonSpeed: 2.8, demonMeleeDmg: 10, demonWeapon: 'none', protectorCount: 3, armedProtectorCount: 0, protectorHp: 150, protectorSpeed: 3.4, protectorMeleeDmg: 9 },
+  { level: 3, demonHp: 600, demonSpeed: 3.2, demonMeleeDmg: 15, demonWeapon: 'none', protectorCount: 4, armedProtectorCount: 0, protectorHp: 190, protectorSpeed: 3.7, protectorMeleeDmg: 12 },
+  { level: 4, demonHp: 850, demonSpeed: 3.5, demonMeleeDmg: 20, demonWeapon: 'pistol_rifle', protectorCount: 6, armedProtectorCount: 0, protectorHp: 230, protectorSpeed: 4.0, protectorMeleeDmg: 15 },
+  { level: 5, demonHp: 1300, demonSpeed: 4.1, demonMeleeDmg: 30, demonWeapon: 'grenade', protectorCount: 7, armedProtectorCount: 4, protectorHp: 280, protectorSpeed: 4.3, protectorMeleeDmg: 18 }
+];
+
+function getProtectorSpawnIntervalSec(level: number): number {
+  if (level <= 1) return 4.0;
+  if (level === 2) return 3.0;
+  if (level === 3 || level === 4) return 2.0;
+  return 1.0;
+}
+
+interface EnemyGrenade {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  fuse: number;
+}
+
+export class ZombieEntity {
+  role: ZombieRole;
+  level: number;
+  weaponType: EnemyWeaponType;
+  mesh: THREE.Group;
+  modelRoot: THREE.Object3D;
+  position: THREE.Vector3;
+  yaw = Math.random() * Math.PI * 2;
+  health: number;
+  maxHealth: number;
+  speed: number;
+  meleeDamage: number;
+  collisionRadius: number;
+  collisionHeight: number;
+  isDead = false;
+  corpseTimer = 0;
+  totalCorpseDuration = 0;
+  private deathFallElapsed = 0;
+  isFloatingInRuin = false;
+  baseFloatY = 0;
+
+  // Citizen sight & random wander state
+  isChasing = false;
+  private visionMemoryTimer = 0;
+  private damageAlertTimer = 0;
+  private visionCheckCooldown = Math.random() * 0.15;
+  private wanderTurnTimer = 1.5 + Math.random() * 4.0;
+  private wanderSpeedFactor = 0.45 + Math.random() * 0.2;
+
+  private attackCooldown = 0;
+  private rangedCooldown = 1.0 + Math.random() * 1.4;
+  private walkCycle = Math.random() * 10;
+  private flinchTimer = 0;
+  private lungeTimer = 0;
+  private hpBarTimer = 0;
+  private distantDeltaAccum = 0;
+  private distantFrameTick = Math.floor(Math.random() * 4);
+  private groundCheckTimer = Math.random() * 0.16;
+
+  healthBarMesh: THREE.Mesh | null = null;
+  private hpCanvas: HTMLCanvasElement | null = null;
+  private hpCtx: CanvasRenderingContext2D | null = null;
+  private hpTexture: THREE.CanvasTexture | null = null;
+  private clonedMaterials: THREE.MeshLambertMaterial[] = [];
+
+  constructor(
+    role: ZombieRole,
+    level: number,
+    proto: THREE.Object3D,
+    pos: THREE.Vector3,
+    hp: number,
+    speed: number,
+    meleeDamage: number,
+    weaponType: EnemyWeaponType
+  ) {
+    this.role = role;
+    this.level = level;
+    this.weaponType = weaponType;
+    this.position = pos.clone();
+    this.maxHealth = hp;
+    this.health = hp;
+    this.speed = speed;
+    this.meleeDamage = meleeDamage;
+
+    // Demon Zombie is 30% taller and 30% fatter than all other zombies
+    const scale = role === 'demon' ? 1.3 : 1.0;
+    this.collisionRadius = role === 'demon' ? 0.42 * 1.3 : 0.42;
+    this.collisionHeight = 1.75 * scale;
+
+    this.mesh = new THREE.Group();
+    this.mesh.position.copy(this.position);
+
+    this.modelRoot = proto.clone(true);
+    this.modelRoot.scale.multiplyScalar(scale);
+
+    // Share prototype materials across all zombies so GPU batches/state stay tiny (cloned lazily only if setBodyColor is called)
+    this.mesh.add(this.modelRoot);
+
+    // Attach visible weapon prop if armed
+    if (weaponType !== 'none') {
+      const gunColor = weaponType === 'grenade' ? 0x2f6b2f : 0x1e272e;
+      const gunMesh = new THREE.Mesh(
+        weaponType === 'grenade' ? new THREE.SphereGeometry(0.13, 8, 8) : new THREE.BoxGeometry(0.09, 0.12, 0.55),
+        new THREE.MeshLambertMaterial({ color: gunColor })
+      );
+      gunMesh.position.set(0.28, 1.45 * scale, 0.65 * scale);
+      this.mesh.add(gunMesh);
+    }
+
+    // Demon aura ground ring
+    if (role === 'demon') {
+      const ringGeo = new THREE.RingGeometry(0.95, 1.22, 24);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: level === 5 ? 0xff0033 : 0xb3001b,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.68
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.06;
+      this.mesh.add(ring);
+    }
+  }
+
+  private ensureHealthBar() {
+    if (this.healthBarMesh) return;
+    this.hpCanvas = document.createElement('canvas');
+    this.hpCanvas.width = 128;
+    this.hpCanvas.height = 128;
+    this.hpCtx = this.hpCanvas.getContext('2d')!;
+    this.hpTexture = new THREE.CanvasTexture(this.hpCanvas);
+    const barMat = new THREE.MeshBasicMaterial({
+      map: this.hpTexture,
+      transparent: true,
+      depthTest: false
+    });
+    this.healthBarMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), barMat);
+    this.healthBarMesh.position.y = this.collisionHeight + 0.35;
+    this.healthBarMesh.visible = false;
+    this.mesh.add(this.healthBarMesh);
+  }
+
+  /**
+   * Changes the zombie's body color cleanly across meshes (lazily clones materials only if invoked).
+   */
+  setBodyColor(colorHex: number, emissiveHex?: number, emissiveIntensity = 0.3) {
+    if (this.clonedMaterials.length === 0) {
+      this.modelRoot.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material) {
+          if (Array.isArray(child.material)) {
+            child.material = child.material.map((m) => {
+              const c = m.clone() as THREE.MeshLambertMaterial;
+              this.clonedMaterials.push(c);
+              return c;
+            });
+          } else {
+            const c = child.material.clone() as THREE.MeshLambertMaterial;
+            this.clonedMaterials.push(c);
+            child.material = c;
+          }
+        }
+      });
+    }
+    const col = new THREE.Color(colorHex);
+    const em = emissiveHex !== undefined ? new THREE.Color(emissiveHex) : col;
+    for (const mat of this.clonedMaterials) {
+      mat.color.copy(col);
+      if ('emissive' in mat && mat.emissive) {
+        mat.emissive.copy(em);
+        mat.emissiveIntensity = emissiveIntensity;
+      }
+      mat.needsUpdate = true;
+    }
+  }
+
+  renderHealthBar() {
+    this.ensureHealthBar();
+    const ctx = this.hpCtx!;
+    ctx.clearRect(0, 0, 128, 128);
+    const ratio = Math.max(0, this.health / this.maxHealth);
+
+    ctx.beginPath();
+    ctx.arc(64, 64, 46, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 15, 20, 0.78)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(64, 64, 42, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(64, 64, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+    ctx.strokeStyle = ratio > 0.5 ? '#2ed573' : ratio > 0.25 ? '#ffa502' : '#ff4757';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${Math.ceil(this.health)}`, 64, 64);
+
+    this.hpTexture!.needsUpdate = true;
+  }
+
+  takeDamage(amount: number): boolean {
+    if (this.isDead) return false;
+    this.health = Math.max(0, this.health - amount);
+    this.flinchTimer = 0.16;
+    this.hpBarTimer = 2.8;
+    // Briefly alert zombie when damaged (still drops back to wander if escaped >10m out of sight)
+    this.isChasing = true;
+    this.visionMemoryTimer = 1.8;
+    this.damageAlertTimer = 1.4;
+    this.renderHealthBar();
+    if (this.healthBarMesh) this.healthBarMesh.visible = true;
+
+    if (this.health <= 0) {
+      this.isDead = true;
+      this.totalCorpseDuration = 30 + Math.random() * 15;
+      this.corpseTimer = this.totalCorpseDuration;
+      this.deathFallElapsed = 0;
+      if (this.healthBarMesh) this.healthBarMesh.visible = false;
+      this.isChasing = false;
+      return true;
+    }
+    return false;
+  }
+
+  private checkPlayerInVision(delta: number, playerPos: THREE.Vector3, collision: SpatialCollisionSystem): boolean {
+    this.visionCheckCooldown -= delta;
+    if (this.visionCheckCooldown > 0) {
+      return this.isChasing;
+    }
+    this.visionCheckCooldown = 0.15;
+
+    const toPlayer = new THREE.Vector3(playerPos.x - this.position.x, 0, playerPos.z - this.position.z);
+    const horizDist = toPlayer.length();
+
+    const maxSightDist = this.isChasing ? 28.0 : 24.0;
+    let hasClearLOS = false;
+
+    if (horizDist <= maxSightDist) {
+      if (horizDist > 0.001) toPlayer.divideScalar(horizDist);
+      const facing = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      // Before detecting player, strictly require front vision cone; while chasing allow wider peripheral arc
+      const minDot = this.isChasing ? -0.15 : 0.2;
+      const inCone = facing.dot(toPlayer) > minDot;
+
+      if (inCone) {
+        // Raycast from zombie eye height to player eye height so buildings/walls/cars block sight
+        const eyeOrigin = this.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+        const targetEye = playerPos.clone().add(new THREE.Vector3(0, 1.35, 0));
+        const rayVec = targetEye.sub(eyeOrigin);
+        const rayLen = rayVec.length();
+        if (rayLen <= 0.05) {
+          hasClearLOS = true;
+        } else {
+          rayVec.divideScalar(rayLen);
+          const wallHit = collision.raycastWorld(eyeOrigin, rayVec, rayLen - 0.35);
+          hasClearLOS = !wallHit;
+        }
+      }
+    }
+
+    if (hasClearLOS) {
+      this.isChasing = true;
+      this.visionMemoryTimer = 1.6;
+      return true;
+    }
+
+    // Once player escapes out of sight beyond 10m radius, stop following and wander randomly
+    if (horizDist > 10.0 && this.damageAlertTimer <= 0) {
+      if (this.isChasing) {
+        this.isChasing = false;
+        this.visionMemoryTimer = 0;
+        this.yaw += (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 1.4);
+        this.wanderTurnTimer = 1.5 + Math.random() * 2.5;
+      }
+      return false;
+    }
+
+    // Within 10m (or immediately after gunshot hit), keep brief close-quarters awareness until memory expires
+    if (this.isChasing && this.visionMemoryTimer > 0) {
+      return true;
+    }
+
+    if (this.isChasing) {
+      this.isChasing = false;
+      this.yaw += (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 1.4);
+      this.wanderTurnTimer = 1.5 + Math.random() * 2.5;
+    }
+    return false;
+  }
+
+  /**
+   * Moves horizontally with wall-sliding via SpatialCollisionSystem so zombies never pass into objects.
+   * Returns true if both X and Z were blocked.
+   */
+  private moveWithCollision(dx: number, dz: number, collision: SpatialCollisionSystem): boolean {
+    const stepUp = 0.45;
+    let moved = false;
+
+    const nextX = this.position.x + dx;
+    const stepX = collision.tryHorizontalMove(
+      this.position.x,
+      this.position.y,
+      this.position.z,
+      nextX,
+      this.position.z,
+      this.collisionRadius,
+      this.collisionHeight,
+      stepUp,
+      true
+    );
+    if (stepX !== null) {
+      this.position.x = nextX;
+      this.position.y = Math.max(this.position.y, stepX);
+      moved = true;
+    }
+
+    const nextZ = this.position.z + dz;
+    const stepZ = collision.tryHorizontalMove(
+      this.position.x,
+      this.position.y,
+      this.position.z,
+      this.position.x,
+      nextZ,
+      this.collisionRadius,
+      this.collisionHeight,
+      stepUp,
+      true
+    );
+    if (stepZ !== null) {
+      this.position.z = nextZ;
+      this.position.y = Math.max(this.position.y, stepZ);
+      moved = true;
+    }
+
+    return !moved;
+  }
+
+  update(
+    delta: number,
+    playerPos: THREE.Vector3,
+    camQuat: THREE.Quaternion,
+    collision: SpatialCollisionSystem,
+    onMeleeHit: (dmg: number, isDemon: boolean) => void,
+    onRangedFire: (origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) => void,
+    ruinCenter?: THREE.Vector3 | null,
+    ruinDiscovered = false
+  ) {
+    if (this.hpBarTimer > 0 && this.healthBarMesh) {
+      this.hpBarTimer -= delta;
+      this.healthBarMesh.quaternion.copy(camQuat);
+      if (this.hpBarTimer <= 0) this.healthBarMesh.visible = false;
+    }
+
+    if (this.isDead) {
+      this.deathFallElapsed = Math.min(1.5, this.deathFallElapsed + delta);
+      this.corpseTimer = Math.max(0, this.corpseTimer - delta);
+      if (this.healthBarMesh) this.healthBarMesh.visible = false;
+      this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, -Math.PI / 2, delta * 6);
+      this.mesh.position.y = this.position.y + Math.min(0.08, this.deathFallElapsed * 0.06);
+      return;
+    }
+
+    if (this.visionMemoryTimer > 0) {
+      this.visionMemoryTimer = Math.max(0, this.visionMemoryTimer - delta);
+    }
+    if (this.damageAlertTimer > 0) {
+      this.damageAlertTimer = Math.max(0, this.damageAlertTimer - delta);
+    }
+
+    const toPlayer = new THREE.Vector3(playerPos.x - this.position.x, 0, playerPos.z - this.position.z);
+    const dist = toPlayer.length();
+    if (dist > 0.001) toPlayer.divideScalar(dist);
+
+    // Throttle far-away non-chasing background citizens to update 1 in 4 frames (accumulating dt cleanly)
+    if (dist > 70 && !this.isChasing && !this.isFloatingInRuin && this.role === 'citizen') {
+      this.distantDeltaAccum += delta;
+      this.distantFrameTick = (this.distantFrameTick + 1) & 3;
+      if (this.distantFrameTick !== 0) return;
+      delta = this.distantDeltaAccum;
+      this.distantDeltaAccum = 0;
+    } else if (this.distantDeltaAccum > 0) {
+      delta += this.distantDeltaAccum;
+      this.distantDeltaAccum = 0;
+    }
+
+    if (this.isFloatingInRuin) {
+      const t = performance.now() * 0.0022;
+      this.position.y = this.baseFloatY + Math.sin(t) * 0.22;
+      this.mesh.position.copy(this.position);
+      this.yaw = Math.atan2(toPlayer.x, toPlayer.z);
+      this.mesh.rotation.y = this.yaw;
+      this.modelRoot.rotation.z = Math.sin(t * 0.8) * 0.04;
+      this.modelRoot.rotation.x = 0.06;
+      if (ruinDiscovered && this.weaponType !== 'none' && dist < 42 && dist > 3.5) {
+        this.rangedCooldown -= delta;
+        if (this.rangedCooldown <= 0) {
+          const origin = this.position.clone().add(new THREE.Vector3(0, 1.65, 0));
+          onRangedFire(origin, playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), this.weaponType, this.level);
+          this.rangedCooldown = this.weaponType === 'grenade' ? 3.2 : 1.1;
+        }
+      }
+      return;
+    }
+
+    // Citizens chase on sight (>10m escape -> wander) but NEVER enter 30m ruin exclusion zone;
+    // Protectors stay within 20m of ruin until ruin is sighted <=50m, then chase until out of direct sight
+    const playerInRuinZone = ruinCenter ? playerPos.distanceTo(ruinCenter) <= RUIN_PLAYER_TRIGGER_M : false;
+    const distFromRuin = ruinCenter ? Math.hypot(this.position.x - ruinCenter.x, this.position.z - ruinCenter.z) : Infinity;
+
+    if (this.role === 'citizen' && ruinCenter && distFromRuin < RUIN_CITIZEN_EXCLUSION_M) {
+      const outX = this.position.x - ruinCenter.x;
+      const outZ = this.position.z - ruinCenter.z;
+      const outLen = Math.max(0.01, Math.hypot(outX, outZ));
+      const nx = outX / outLen;
+      const nz = outZ / outLen;
+      this.yaw = Math.atan2(nx, nz);
+      this.isChasing = false;
+      const step = this.speed * (playerInRuinZone ? 1.55 : 1.0) * delta;
+      this.moveWithCollision(nx * step, nz * step, collision);
+      this.walkCycle += delta * step * 2.6;
+      const floorH = collision.findGroundHeightBelow(this.position, this.collisionRadius, 1.2);
+      this.position.y = floorH !== null ? floorH : 0.25;
+      this.mesh.position.copy(this.position);
+      this.mesh.rotation.y = this.yaw;
+      return;
+    }
+
+    let shouldChase = false;
+    if (this.role === 'citizen') {
+      shouldChase = this.checkPlayerInVision(delta, playerPos, collision);
+    } else if (this.role === 'protector') {
+      if (ruinDiscovered) {
+        const eyeOrigin = this.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+        const targetEye = playerPos.clone().add(new THREE.Vector3(0, 1.35, 0));
+        const rayVec = targetEye.sub(eyeOrigin);
+        const rayLen = rayVec.length();
+        const blocked = rayLen > 0.1 && Boolean(collision.raycastWorld(eyeOrigin, rayVec.divideScalar(rayLen), rayLen - 0.35));
+        shouldChase = !blocked;
+      }
+    } else {
+      shouldChase = ruinDiscovered;
+    }
+
+    let moving = false;
+
+    if (shouldChase) {
+      const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
+      this.yaw = targetYaw;
+
+      const canAttack = !(this.role === 'demon' && this.meleeDamage === 0 && this.weaponType === 'none');
+
+      // Ranged combat (Level 4 Demon Pistol/Rifle, Level 5 Demon Grenades, Level 5 Armed Protectors SMG/Pistol)
+      if (this.weaponType !== 'none' && dist < 38 && dist > 3.5) {
+        this.rangedCooldown -= delta;
+        if (this.rangedCooldown <= 0) {
+          const origin = this.position.clone().add(new THREE.Vector3(0, 1.65, 0));
+          onRangedFire(origin, playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), this.weaponType, this.level);
+          this.rangedCooldown = this.weaponType === 'grenade' ? 3.2 : this.weaponType === 'pistol_rifle' ? 1.1 : 0.85;
+        }
+      }
+
+      const stopDist = this.weaponType !== 'none' ? 10.0 : 1.75;
+      if (dist > stopDist) {
+        const moveStep = this.speed * delta;
+        const blocked = this.moveWithCollision(toPlayer.x * moveStep, toPlayer.z * moveStep, collision);
+        if (blocked) {
+          // Steer tangentially around obstacle if directly blocked
+          const sideX = -toPlayer.z * moveStep;
+          const sideZ = toPlayer.x * moveStep;
+          this.moveWithCollision(sideX, sideZ, collision);
+        }
+        moving = true;
+        this.walkCycle += delta * this.speed * 2.6;
+      } else if (canAttack && dist <= 2.1) {
+        this.attackCooldown -= delta;
+        if (this.attackCooldown <= 0) {
+          onMeleeHit(this.meleeDamage, this.role === 'demon');
+          this.attackCooldown = 1.25;
+          this.lungeTimer = 0.22;
+        }
+      }
+    } else {
+      // Wandering behavior for zombie citizens out of vision
+      this.wanderTurnTimer -= delta;
+      if (this.wanderTurnTimer <= 0) {
+        this.yaw += (Math.random() - 0.5) * 2.4;
+        this.wanderTurnTimer = 2.0 + Math.random() * 4.0;
+      }
+
+      const moveStep = this.speed * this.wanderSpeedFactor * delta;
+      const dx = Math.sin(this.yaw) * moveStep;
+      const dz = Math.cos(this.yaw) * moveStep;
+
+      // Keep dead zombie corpses on road/ground surface (never sink under asphalt) -> wait, look! Above we fixed line 381 too.
+      // Stay inside full map bounds (|x|, |z| <= 208) and avoid entering 30m ruin zone for citizens
+      if (this.role === 'citizen' && ruinCenter) {
+        const ndx = this.position.x + dx - ruinCenter.x;
+        const ndz = this.position.z + dz - ruinCenter.z;
+        if (Math.hypot(ndx, ndz) < RUIN_CITIZEN_EXCLUSION_M) {
+          this.yaw = Math.atan2(this.position.x - ruinCenter.x, this.position.z - ruinCenter.z);
+        }
+      }
+      if (this.role === 'protector' && !ruinDiscovered && ruinCenter) {
+        const dxR = this.position.x + dx - ruinCenter.x;
+        const dzR = this.position.z + dz - ruinCenter.z;
+        if (Math.hypot(dxR, dzR) > 20.0) {
+          this.yaw = Math.atan2(ruinCenter.x - this.position.x, ruinCenter.z - this.position.z);
+        } else {
+          const blocked = this.moveWithCollision(dx, dz, collision);
+          if (blocked) this.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI * 0.55 + Math.random() * 0.6);
+        }
+      } else if (Math.abs(this.position.x + dx) > 206 || Math.abs(this.position.z + dz) > 206) {
+        this.yaw += Math.PI * 0.75;
+      } else {
+        const blocked = this.moveWithCollision(dx, dz, collision);
+        if (blocked) {
+          this.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI * 0.55 + Math.random() * 0.6);
+        }
+      }
+      moving = true;
+      this.walkCycle += delta * this.speed * this.wanderSpeedFactor * 2.6;
+    }
+
+    this.groundCheckTimer -= delta;
+    if (this.groundCheckTimer <= 0 || this.position.y > 0.28) {
+      this.groundCheckTimer = 0.16;
+      const floorH = collision.findGroundHeightBelow(this.position, this.collisionRadius, 1.2);
+      this.position.y = floorH !== null ? floorH : collision.getGroundFloorY(this.position.x, this.position.z);
+    } else {
+      this.position.y = collision.getGroundFloorY(this.position.x, this.position.z);
+    }
+    this.mesh.position.copy(this.position);
+    this.mesh.rotation.y = this.yaw;
+
+    // Shamble & combat animation on modelRoot
+    if (this.flinchTimer > 0) this.flinchTimer -= delta;
+    if (this.lungeTimer > 0) this.lungeTimer -= delta;
+
+    const bob = moving ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0;
+    const sway = moving ? Math.sin(this.walkCycle) * 0.08 : Math.sin(performance.now() * 0.002) * 0.02;
+    const pitch = this.flinchTimer > 0 ? -0.22 : this.lungeTimer > 0 ? 0.28 : (moving ? 0.08 : 0);
+
+    this.modelRoot.position.y = bob;
+    this.modelRoot.rotation.z = sway;
+    this.modelRoot.rotation.x = pitch;
+  }
+
+  destroy(scene: THREE.Scene) {
+    scene.remove(this.mesh);
+    if (this.healthBarMesh) {
+      (this.healthBarMesh.material as THREE.Material).dispose();
+      this.healthBarMesh.geometry.dispose();
+    }
+    if (this.hpTexture) this.hpTexture.dispose();
+    for (const m of this.clonedMaterials) m.dispose();
+  }
+}
+
+export class ZombieManager {
+  scene: THREE.Scene;
+  collision: SpatialCollisionSystem;
+  player: PlayerController;
+  inventory: InventorySystem;
+  modelLoader: ModelLoader;
+
+  zombies: ZombieEntity[] = [];
+  activeDemon: ZombieEntity | null = null;
+  currentDemonLevel = 1;
+  allDemonsDefeated = false;
+
+  private zombieProto: THREE.Object3D | null = null;
+  private lastDemonPos: THREE.Vector3 | null = null;
+  private enemyGrenades: EnemyGrenade[] = [];
+  private bannerEl: HTMLElement | null = null;
+
+  // Citizen wave & kill tracking (Total constant = 90: 20 within 50m -> remaining 70 on crossing 50m)
+  hordeReady = false;
+  private initialPlayerPos = new THREE.Vector3();
+  citizenKillCount = 0;
+  spawnedCitizenTotal = 0;
+  extraWaveSpawned = false;
+
+  // Ruin 3D model, floating demon tendrils, infinite protector timer & dev HUD
+  private ruinMesh: THREE.Object3D | null = null;
+  private ruinBox: THREE.Box3 | null = null;
+  private ruinLight: THREE.PointLight | null = null;
+  ruinPos: THREE.Vector3 | null = null;
+  ruinPillars: THREE.Vector3[] = [];
+  ruinDiscovered = false;
+  private ruinFading = false;
+  private ruinFadeProgress = 0;
+  private protectorSpawnTimer = 4.0;
+  private hudThrottleAccum = 0;
+  private ruinDevHudEl: HTMLElement | null = null;
+  energyStrings: THREE.Mesh[] = [];
+  private energyStringMat = new THREE.MeshStandardMaterial({
+    color: 0x0e0406,
+    emissive: 0x5c0814,
+    emissiveIntensity: 0.42,
+    roughness: 0.72,
+    transparent: true,
+    opacity: 0.94
+  });
+
+  constructor(
+    scene: THREE.Scene,
+    collision: SpatialCollisionSystem,
+    player: PlayerController,
+    inventory: InventorySystem,
+    modelLoader: ModelLoader
+  ) {
+    this.scene = scene;
+    this.collision = collision;
+    this.player = player;
+    this.inventory = inventory;
+    this.modelLoader = modelLoader;
+    this.createBannerUI();
+  }
+
+  private createBannerUI() {
+    if (!document.getElementById('demon-banner')) {
+      const div = document.createElement('div');
+      div.id = 'demon-banner';
+      div.style.cssText =
+        'position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:8px;' +
+        'background:linear-gradient(90deg,rgba(120,10,20,0.92),rgba(40,5,15,0.92));color:#fff;' +
+        'font-family:sans-serif;font-weight:700;font-size:15px;letter-spacing:0.5px;border:1px solid #ff4757;' +
+        'z-index:999;display:none;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,0.6);';
+      document.body.appendChild(div);
+      this.bannerEl = div;
+    }
+
+    if (!document.getElementById('ruin-dev-hud')) {
+      const dev = document.createElement('div');
+      dev.id = 'ruin-dev-hud';
+      dev.style.cssText =
+        'position:fixed;bottom:160px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;' +
+        'background:rgba(12,10,16,0.84);border:1px solid rgba(255,71,87,0.38);color:#e2c6cc;' +
+        'font-family:monospace;font-size:11.5px;z-index:997;pointer-events:none;white-space:nowrap;';
+      document.body.appendChild(dev);
+      this.ruinDevHudEl = dev;
+    }
+  }
+
+  private refreshDevHud(playerPos: THREE.Vector3) {
+    if (!this.ruinDevHudEl) return;
+    if (this.allDemonsDefeated) {
+      this.ruinDevHudEl.innerText = `DEV: All 5 Ruins Cleared | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
+      return;
+    }
+    const rPos = this.ruinPos;
+    const ruinStr = rPos
+      ? `Ruin Lvl ${this.currentDemonLevel}/5 @ (${Math.round(rPos.x)}, ${Math.round(rPos.z)}) [${
+          Math.max(Math.abs(rPos.x), Math.abs(rPos.z)) > 145 ? 'OUTSIDE CITY' : 'CITY'
+        }, ${Math.round(playerPos.distanceTo(rPos))}m]`
+      : 'Ruin Spawning...';
+    this.ruinDevHudEl.innerText = `${ruinStr} | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
+  }
+
+  private showBanner(html: string, durationMs = 4500) {
+    if (!this.bannerEl) return;
+    this.bannerEl.innerHTML = html;
+    this.bannerEl.style.display = 'block';
+    setTimeout(() => {
+      if (this.bannerEl) this.bannerEl.style.display = 'none';
+    }, durationMs);
+  }
+
+  private isSpawnClear(x: number, z: number, radius: number, height: number, keepOutOfRuin = false): boolean {
+    if (Math.abs(x - TOWER_ALPHA_POS.x) < 18 && Math.abs(z - TOWER_ALPHA_POS.z) < 20) return false;
+    if (Math.abs(x - SCHOOL_POS.x) < 27 && Math.abs(z - SCHOOL_POS.z) < 20) return false;
+    if (keepOutOfRuin && this.ruinPos && Math.hypot(x - this.ruinPos.x, z - this.ruinPos.z) < RUIN_CITIZEN_EXCLUSION_M) {
+      return false;
+    }
+    if (this.collision.getSurfaceType(new THREE.Vector3(x, 0.25, z)) === 'interior') {
+      return false;
+    }
+    return this.collision.tryHorizontalMove(x, 0.25, z, x, z, radius, height, 0.35, true) !== null;
+  }
+
+  private findSafeGroundPos(minDistFromOrigin: number, maxRadius: number, colRadius: number, colHeight: number): THREE.Vector3 {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = minDistFromOrigin + Math.random() * (maxRadius - minDistFromOrigin);
+      const x = Math.cos(angle) * dist;
+      const z = Math.sin(angle) * dist;
+      if (this.isSpawnClear(x, z, colRadius + 0.15, colHeight, true)) {
+        const y = this.collision.findGroundHeightBelow(new THREE.Vector3(x, 0.5, z), colRadius, 1.0) ?? 0.25;
+        return new THREE.Vector3(x, y, z);
+      }
+    }
+    return new THREE.Vector3(0, 0.25, -32);
+  }
+
+  async initHorde() {
+    const res = await this.modelLoader.loadById('zombie_base');
+    if (!res) {
+      console.error('Failed to load zombie_base (/models/characters/zombie.glb)');
+      return;
+    }
+    this.zombieProto = res.object;
+    this.initialPlayerPos.copy(this.player.position);
+
+    // Place the Ruin first so citizen zombies strictly avoid its 30m exclusion zone
+    await this.spawnNextDemonZombie();
+
+    // Initial wave: ONLY 20 citizen zombies within 50m radius of the player's start
+    this.spawnZombieCitizensNear(INITIAL_CITIZEN_BATCH, this.initialPlayerPos, 14, INITIAL_SPAWN_RADIUS_M);
+    this.hordeReady = true;
+    this.refreshDevHud(this.player.position);
+  }
+
+  private spawnZombieCitizensNear(count: number, center: THREE.Vector3, minDist: number, maxDist: number) {
+    if (!this.zombieProto) return;
+    for (let i = 0; i < count; i++) {
+      let pos: THREE.Vector3 | null = null;
+      for (let attempt = 0; attempt < 70; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const r = minDist + Math.random() * (maxDist - minDist);
+        const x = center.x + Math.cos(angle) * r;
+        const z = center.z + Math.sin(angle) * r;
+        if (Math.abs(x) > 205 || Math.abs(z) > 205) continue;
+        if (this.isSpawnClear(x, z, 0.45, 1.75, true)) {
+          const y = this.collision.findGroundHeightBelow(new THREE.Vector3(x, 0.6, z), 0.45, 1.2) ?? 0.25;
+          pos = new THREE.Vector3(x, y, z);
+          break;
+        }
+      }
+      const finalPos = pos ?? this.findSafeGroundPos(18, 48, 0.45, 1.75);
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none');
+      this.scene.add(citizen.mesh);
+      this.zombies.push(citizen);
+      this.spawnedCitizenTotal++;
+    }
+  }
+
+  private spawnRemainingCitizensEvenly(count: number) {
+    if (!this.zombieProto) return;
+    // Stratified 9x8 grid across [-198, +198] so the remaining 70 citizens distribute evenly across full map
+    const cols = 9;
+    const rows = 8;
+    const span = 392;
+    const cellW = span / cols;
+    const cellH = span / rows;
+    const indices: number[] = [];
+    for (let k = 0; k < cols * rows; k++) indices.push(k);
+    for (let k = indices.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [indices[k], indices[j]] = [indices[j], indices[k]];
+    }
+
+    for (let i = 0; i < count; i++) {
+      let chosen: THREE.Vector3 | null = null;
+      const cellIdx = indices[i % indices.length];
+      const gx = cellIdx % cols;
+      const gz = Math.floor(cellIdx / cols);
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const x = -196 + (gx + Math.random()) * cellW;
+        const z = -196 + (gz + Math.random()) * cellH;
+        if (this.isSpawnClear(x, z, 0.45, 1.75, true)) {
+          const y = this.collision.findGroundHeightBelow(new THREE.Vector3(x, 0.6, z), 0.45, 1.2) ?? 0.25;
+          chosen = new THREE.Vector3(x, y, z);
+          break;
+        }
+      }
+      const finalPos = chosen ?? this.findSafeGroundPos(52, 198, 0.45, 1.75);
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none');
+      this.scene.add(citizen.mesh);
+      this.zombies.push(citizen);
+      this.spawnedCitizenTotal++;
+    }
+  }
+
+  private isRuinFootprintClear(x: number, z: number): boolean {
+    if (!this.isSpawnClear(x, z, 1.0, 4.0, false)) return false;
+    const p = new THREE.Vector3(x, 0.25, z);
+    if (this.collision.getSurfaceType(p) !== 'grass') return false;
+    for (const [ox, oz] of [[5.5, 0], [-5.5, 0], [0, 5.5], [0, -5.5], [4.2, 4.2], [-4.2, -4.2]]) {
+      const q = new THREE.Vector3(x + ox, 0.25, z + oz);
+      if (this.collision.getSurfaceType(q) !== 'grass') return false;
+      if (!this.isSpawnClear(x + ox, z + oz, 0.6, 3.5, false)) return false;
+    }
+    return true;
+  }
+
+  private pickDistinctDemonSpawn(): THREE.Vector3 {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      // Sample randomly across ENTIRE map [-198..198], explicitly favoring outer city fields as well as city blocks
+      const preferOuter = attempt < 70 && Math.random() < 0.6;
+      const x = preferOuter
+        ? (Math.random() > 0.5 ? 1 : -1) * (145 + Math.random() * 52)
+        : (Math.random() * 2 - 1) * 195;
+      const z = (Math.random() * 2 - 1) * 195;
+      if (Math.abs(x) > 198 || Math.abs(z) > 198) continue;
+      if (this.lastDemonPos && Math.hypot(x - this.lastDemonPos.x, z - this.lastDemonPos.z) < 65) continue;
+      if (this.player.position && Math.hypot(x - this.player.position.x, z - this.player.position.z) < 42) continue;
+      if (this.isRuinFootprintClear(x, z)) {
+        return new THREE.Vector3(x, 0.2, z);
+      }
+    }
+    return new THREE.Vector3(165, 0.2, 165);
+  }
+
+  private clearRuinAndStrings() {
+    this.collision.removeAABBsByTag('ruin_pillar');
+    if (this.ruinLight) {
+      this.scene.remove(this.ruinLight);
+      this.ruinLight = null;
+    }
+    if (this.ruinMesh) {
+      this.scene.remove(this.ruinMesh);
+      this.ruinMesh = null;
+    }
+    this.ruinBox = null;
+    for (const s of this.energyStrings) {
+      this.scene.remove(s);
+      s.geometry.dispose();
+    }
+    this.energyStrings = [];
+  }
+
+  /**
+   * Raycasts onto the loaded ruin mesh to extract the 3 actual tallest stone pillar peaks
+   * and the central hill floor height directly between them so the Demon floats cleanly in the middle.
+   */
+  private inspectRuinPillars(ruin: THREE.Object3D, fallbackCenter: THREE.Vector3): { demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] } {
+    ruin.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(ruin);
+    const size = box.getSize(new THREE.Vector3());
+    const rc = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const highThreshold = box.min.y + size.y * 0.62;
+    const peaks: THREE.Vector3[] = [];
+
+    for (let gx = box.min.x + 0.4; gx <= box.max.x - 0.4; gx += 0.45) {
+      for (let gz = box.min.z + 0.4; gz <= box.max.z - 0.4; gz += 0.45) {
+        rc.set(new THREE.Vector3(gx, box.max.y + 2.0, gz), down);
+        const hits = rc.intersectObject(ruin, true);
+        if (hits.length > 0 && hits[0].point.y > highThreshold) {
+          peaks.push(hits[0].point.clone());
+        }
+      }
+    }
+
+    peaks.sort((a, b) => b.y - a.y);
+    const pillars: THREE.Vector3[] = [];
+    for (const p of peaks) {
+      const farEnough = pillars.every((k) => Math.hypot(p.x - k.x, p.z - k.z) >= 2.0);
+      if (farEnough) {
+        pillars.push(p);
+        if (pillars.length === 3) break;
+      }
+    }
+
+    while (pillars.length < 3) {
+      const i = pillars.length;
+      const a = (i / 3) * Math.PI * 2 + 0.4;
+      pillars.push(new THREE.Vector3(fallbackCenter.x + Math.cos(a) * 3.1, box.max.y - 0.6, fallbackCenter.z + Math.sin(a) * 3.1));
+    }
+
+    // Centroid strictly between the 3 pillars + surface raycast for exact floor elevation
+    const cx = (pillars[0].x + pillars[1].x + pillars[2].x) / 3;
+    const cz = (pillars[0].z + pillars[1].z + pillars[2].z) / 3;
+    rc.set(new THREE.Vector3(cx, box.max.y + 2.0, cz), down);
+    const midHits = rc.intersectObject(ruin, true);
+    const floorAtMid = midHits.length > 0 ? midHits[0].point.y : fallbackCenter.y + 0.8;
+    const avgPillarTop = (pillars[0].y + pillars[1].y + pillars[2].y) / 3;
+    // Float suspended neatly mid-air between pillar height (feet clearly floating above stone floor)
+    const floatY = Math.min(avgPillarTop - 1.35, Math.max(floorAtMid + 0.95, (floorAtMid + avgPillarTop) * 0.42));
+
+    return { demonFloatPos: new THREE.Vector3(cx, floatY, cz), pillars };
+  }
+
+  private async placeRuinOnMap(): Promise<{ center: THREE.Vector3; demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] }> {
+    this.clearRuinAndStrings();
+    this.ruinDiscovered = false;
+    this.ruinFading = false;
+    this.ruinFadeProgress = 0;
+
+    const spawnPos = this.pickDistinctDemonSpawn();
+    this.lastDemonPos = spawnPos.clone();
+    this.ruinPos = spawnPos.clone();
+
+    const ruinRes = await this.modelLoader.loadById('ruin_hill');
+    let demonFloatPos = new THREE.Vector3(spawnPos.x, spawnPos.y + 2.2, spawnPos.z);
+    let pillars: THREE.Vector3[] = [];
+
+    if (ruinRes) {
+      const ruin = ruinRes.object;
+      ruin.position.set(spawnPos.x, spawnPos.y - 0.08, spawnPos.z);
+      ruin.rotation.y = Math.random() * Math.PI * 2;
+      ruin.traverse((c) => {
+        if (c instanceof THREE.Mesh && c.material) {
+          const mats = Array.isArray(c.material) ? c.material : [c.material];
+          for (const m of mats) {
+            m.transparent = true;
+            m.opacity = 1.0;
+          }
+        }
+      });
+      this.scene.add(ruin);
+      this.ruinMesh = ruin;
+
+      const inspected = this.inspectRuinPillars(ruin, spawnPos);
+      demonFloatPos = inspected.demonFloatPos;
+      pillars = inspected.pillars;
+      this.ruinBox = new THREE.Box3().setFromObject(ruin).expandByScalar(0.8);
+
+      // Register 3 fast lightweight AABB pillar colliders (instead of 58,735-tri mesh raycasts per zombie frame!)
+      for (const p of pillars) {
+        this.collision.addAABB(
+          new THREE.Box3(
+            new THREE.Vector3(p.x - 0.85, spawnPos.y, p.z - 0.85),
+            new THREE.Vector3(p.x + 0.85, Math.max(spawnPos.y + 3.5, p.y), p.z + 0.85)
+          ),
+          'ruin_pillar'
+        );
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.35;
+        pillars.push(new THREE.Vector3(spawnPos.x + Math.cos(a) * 3.4, spawnPos.y + 4.2, spawnPos.z + Math.sin(a) * 3.4));
+      }
+    }
+
+    this.ruinPillars = pillars;
+    return { center: spawnPos, demonFloatPos, pillars };
+  }
+
+  private createDemonEnergyStrings(demonBasePos: THREE.Vector3, pillars: THREE.Vector3[]) {
+    // 18 sinister Vecna-style curved tendrils anchored from Demon back/shoulders/hips/arms to the 3 real pillars
+    this.ruinLight = new THREE.PointLight(0x8a1024, 2.2, 13, 1.1);
+    this.ruinLight.position.set(demonBasePos.x, demonBasePos.y + 1.6, demonBasePos.z);
+    this.scene.add(this.ruinLight);
+
+    const bodyOffsets = [
+      new THREE.Vector3(0, 1.95, 0),
+      new THREE.Vector3(0.38, 1.62, 0.14),
+      new THREE.Vector3(-0.38, 1.62, -0.14),
+      new THREE.Vector3(0.34, 1.25, -0.18),
+      new THREE.Vector3(-0.34, 1.25, 0.18),
+      new THREE.Vector3(0, 0.85, 0)
+    ];
+
+    const rc = new THREE.Raycaster();
+    for (let pIdx = 0; pIdx < pillars.length; pIdx++) {
+      const pillar = pillars[pIdx];
+      for (let sIdx = 0; sIdx < 6; sIdx++) {
+        const start = demonBasePos.clone().add(bodyOffsets[sIdx % bodyOffsets.length]);
+        const targetY = pillar.y - 0.3 - sIdx * 0.42;
+        let end = pillar.clone().add(new THREE.Vector3((sIdx % 2 - 0.5) * 0.22, targetY - pillar.y, ((sIdx + 1) % 2 - 0.5) * 0.22));
+
+        // Raycast from Demon body toward pillar stone surface so string cleanly embeds into pillar
+        if (this.ruinMesh) {
+          const targetAtH = new THREE.Vector3(pillar.x, targetY, pillar.z);
+          const dir = targetAtH.clone().sub(start);
+          const len = dir.length();
+          if (len > 0.2) {
+            rc.set(start, dir.normalize());
+            const hits = rc.intersectObject(this.ruinMesh, true);
+            if (hits.length > 0 && hits[0].distance <= len + 1.5) {
+              end = hits[0].point.clone().addScaledVector(rc.ray.direction, 0.05);
+            }
+          }
+        }
+
+        const mid1 = start.clone().lerp(end, 0.35);
+        const mid2 = start.clone().lerp(end, 0.68);
+        mid1.y += (sIdx % 2 === 0 ? 0.18 : -0.22);
+        mid2.y -= 0.15;
+        const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
+        const tubeGeo = new THREE.TubeGeometry(curve, 14, 0.028, 6, false);
+        const mesh = new THREE.Mesh(tubeGeo, this.energyStringMat);
+        this.scene.add(mesh);
+        this.energyStrings.push(mesh);
+      }
+    }
+  }
+
+  private spawnOneProtector(center: THREE.Vector3, cfg: DemonLevelConfig, idx: number) {
+    if (!this.zombieProto) return;
+    const a = (idx / Math.max(1, cfg.protectorCount)) * Math.PI * 2 + Math.random() * 0.9;
+    const rad = 5.5 + Math.random() * 7.5;
+    let px = center.x + Math.cos(a) * rad;
+    let pz = center.z + Math.sin(a) * rad;
+    if (!this.isSpawnClear(px, pz, 0.5, 1.75, false)) {
+      px = center.x + Math.cos(a) * 4.5;
+      pz = center.z + Math.sin(a) * 4.5;
+    }
+    const py = this.collision.findGroundHeightBelow(new THREE.Vector3(px, 2.5, pz), 0.42, 3.0) ?? 0.25;
+    const isArmed = idx < cfg.armedProtectorCount || (cfg.level === 5 && Math.random() < 0.5);
+    const protector = new ZombieEntity(
+      'protector',
+      cfg.level,
+      this.zombieProto,
+      new THREE.Vector3(px, py, pz),
+      cfg.protectorHp,
+      cfg.protectorSpeed,
+      cfg.protectorMeleeDmg,
+      isArmed ? 'smg_pistol' : 'none'
+    );
+    this.scene.add(protector.mesh);
+    this.zombies.push(protector);
+  }
+
+  async spawnNextDemonZombie() {
+    if (!this.zombieProto || this.currentDemonLevel > 5) return;
+    const cfg = DEMON_LEVELS[this.currentDemonLevel - 1];
+    const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap();
+    this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
+
+    const demon = new ZombieEntity(
+      'demon',
+      cfg.level,
+      this.zombieProto,
+      demonFloatPos,
+      cfg.demonHp,
+      cfg.demonSpeed,
+      cfg.demonMeleeDmg,
+      cfg.demonWeapon
+    );
+    demon.isFloatingInRuin = true;
+    demon.baseFloatY = demonFloatPos.y;
+    this.scene.add(demon.mesh);
+    this.zombies.push(demon);
+    this.activeDemon = demon;
+
+    this.createDemonEnergyStrings(demonFloatPos, pillars);
+
+    // Default initial protectors (3 at Level 1)
+    for (let i = 0; i < cfg.protectorCount; i++) {
+      this.spawnOneProtector(spawnPos, cfg, i);
+    }
+
+    const modeText =
+      cfg.level === 5
+        ? 'GOD MODE • GRENADES & 4 ARMED PROTECTORS'
+        : cfg.level === 4
+        ? 'ARMED WITH PISTOL & RIFLE'
+        : cfg.level === 1
+        ? `PASSIVE • ${cfg.protectorCount} PROTECTORS`
+        : `${cfg.protectorCount} PROTECTORS`;
+    this.showBanner(
+      `DEMON ZOMBIE LEVEL ${cfg.level}/5 HAS SPAWNED!<br><span style="font-size:12px;color:#ffa502">${modeText}</span>`,
+      5000
+    );
+  }
+
+  raycastZombies(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): ZombieRaycastHit | null {
+    let closestHit: ZombieRaycastHit | null = null;
+    let minDist = maxDist;
+
+    for (const z of this.zombies) {
+      if (z.isDead) continue;
+      const radius = z.collisionRadius + 0.12;
+      const height = z.collisionHeight;
+      const base = z.position;
+
+      const ox = origin.x - base.x;
+      const oz = origin.z - base.z;
+      const a = dir.x * dir.x + dir.z * dir.z;
+      const b = 2 * (ox * dir.x + oz * dir.z);
+      const c = ox * ox + oz * oz - radius * radius;
+      const discr = b * b - 4 * a * c;
+
+      if (discr >= 0 && a > 0.0001) {
+        const sqrtD = Math.sqrt(discr);
+        for (const t of [(-b - sqrtD) / (2 * a), (-b + sqrtD) / (2 * a)]) {
+          if (t > 0.1 && t < minDist) {
+            const hitY = origin.y + dir.y * t;
+            if (hitY >= base.y && hitY <= base.y + height) {
+              minDist = t;
+              const point = origin.clone().addScaledVector(dir, t);
+              const normal = new THREE.Vector3(point.x - base.x, 0, point.z - base.z).normalize();
+              closestHit = {
+                zombie: z,
+                point,
+                normal,
+                distance: t,
+                isHeadshot: hitY > base.y + height * 0.76
+              };
+              break;
+            }
+          }
+        }
+      }
+    }
+    return closestHit;
+  }
+
+  applyExplosionDamage(pos: THREE.Vector3, radius: number, maxDamage: number) {
+    for (const z of this.zombies) {
+      if (z.isDead) continue;
+      const dist = z.position.distanceTo(pos);
+      if (dist <= radius) {
+        const dmg = Math.round(maxDamage * Math.max(0.25, 1 - dist / radius));
+        const killed = z.takeDamage(dmg);
+        this.checkDemonDeath(z, killed);
+      }
+    }
+  }
+
+  applyMeleeDamage(playerPos: THREE.Vector3, lookDir: THREE.Vector3, range: number, damage: number): boolean {
+    let hitAny = false;
+    for (const z of this.zombies) {
+      if (z.isDead) continue;
+      const toZ = z.position.clone().sub(playerPos);
+      if (toZ.length() <= range) {
+        toZ.y = 0;
+        toZ.normalize();
+        if (lookDir.dot(toZ) > 0.45) {
+          hitAny = true;
+          const killed = z.takeDamage(damage);
+          this.checkDemonDeath(z, killed);
+        }
+      }
+    }
+    return hitAny;
+  }
+
+  checkDemonDeath(z: ZombieEntity, wasKilled: boolean) {
+    if (wasKilled && z.role === 'citizen') {
+      this.citizenKillCount++;
+    }
+    if (wasKilled && z.role === 'demon' && z === this.activeDemon) {
+      this.activeDemon = null;
+      this.ruinFading = true;
+      this.currentDemonLevel++;
+      if (this.currentDemonLevel <= 5) {
+        this.showBanner(`DEMON ZOMBIE LEVEL ${this.currentDemonLevel - 1} DEFEATED! Spawning Level ${this.currentDemonLevel}...`, 4000);
+        setTimeout(() => void this.spawnNextDemonZombie(), 3200);
+      } else {
+        this.allDemonsDefeated = true;
+        this.showBanner('VICTORY! ALL 5 DEMON ZOMBIES ANNIHILATED!', 9000);
+      }
+    }
+  }
+
+  private handleEnemyRangedFire(origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) {
+    if (weapon === 'grenade') {
+      const gMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 8, 8),
+        new THREE.MeshLambertMaterial({ color: 0x2f6b2f })
+      );
+      gMesh.position.copy(origin);
+      this.scene.add(gMesh);
+      const dir = target.clone().sub(origin);
+      const vel = dir.normalize().multiplyScalar(14);
+      vel.y += 5.5;
+      this.enemyGrenades.push({ mesh: gMesh, pos: origin.clone(), vel, fuse: 1.6 });
+    } else {
+      const dmg = weapon === 'pistol_rifle' ? 8 + level : 6;
+      const dist = origin.distanceTo(target);
+      if (dist < 32 && Math.random() < 0.45) {
+        this.inventory.applyDamage(dmg, 'Armed Zombie Gunfire');
+        this.player.screenShake = Math.max(this.player.screenShake, 0.12);
+        this.player.playProceduralTone('pistol');
+      }
+    }
+  }
+
+  /**
+   * Returns true if the dead corpse lies within the camera's visible sight (frustum/close range)
+   * without a solid building/obstacle wall between the player's camera and the corpse.
+   */
+  isCorpseInPlayerSight(z: ZombieEntity, frustum?: THREE.Frustum): boolean {
+    const cam = this.player.camera;
+    const camPos = cam.position;
+    const corpseCenter = new THREE.Vector3(z.position.x, z.position.y + 0.35, z.position.z);
+    const toCorpse = corpseCenter.clone().sub(camPos);
+    const dist = toCorpse.length();
+    if (dist > 80.0) return false;
+
+    let activeFrustum = frustum;
+    if (!activeFrustum) {
+      cam.updateMatrixWorld();
+      const projScreen = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      activeFrustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+    }
+
+    // Consider close perimeter (< 2.5m) or active camera frustum as in player sight
+    if (dist > 2.5 && !activeFrustum.containsPoint(corpseCenter)) {
+      return false;
+    }
+
+    if (dist > 0.6) {
+      toCorpse.divideScalar(dist);
+      const wallHit = this.collision.raycastWorld(camPos, toCorpse, dist - 0.55);
+      if (wallHit) return false;
+    }
+    return true;
+  }
+
+  update(delta: number) {
+    if (!this.hordeReady) return;
+    const playerPos = this.player.position;
+    const camQuat = this.player.camera.quaternion;
+
+    // Citizen spawn rule: constant 90 total; 20 within 50m initially -> spawn remaining 70 evenly when player crosses 50m radius
+    if (!this.extraWaveSpawned && playerPos.distanceTo(this.initialPlayerPos) > INITIAL_SPAWN_RADIUS_M) {
+      this.extraWaveSpawned = true;
+      this.spawnRemainingCitizensEvenly(TOTAL_CITIZEN_ZOMBIES - INITIAL_CITIZEN_BATCH);
+    }
+
+    // Ruin sight detection (<= 50m + camera frustum + unobstructed LOS including ruin's own mesh) & infinite protector spawner inside 20m
+    if (this.ruinPos) {
+      const distToRuin = playerPos.distanceTo(this.ruinPos);
+      if (!this.ruinDiscovered && distToRuin <= 50.0) {
+        this.player.camera.updateMatrixWorld();
+        const proj = new THREE.Matrix4().multiplyMatrices(
+          this.player.camera.projectionMatrix,
+          this.player.camera.matrixWorldInverse
+        );
+        const frustum = new THREE.Frustum().setFromProjectionMatrix(proj);
+        const checkTargets = [
+          new THREE.Vector3(this.ruinPos.x, this.ruinPos.y + 3.0, this.ruinPos.z),
+          ...this.ruinPillars
+        ];
+        const camPos = this.player.camera.position;
+        for (const rt of checkTargets) {
+          if (!frustum.containsPoint(rt)) continue;
+          const dir = rt.clone().sub(camPos);
+          const len = dir.length();
+          if (len <= 0.6) {
+            this.ruinDiscovered = true;
+            break;
+          }
+          const hit = this.collision.raycastWorld(camPos, dir.divideScalar(len), len - 0.5);
+          if (!hit || hit.tag === 'ruin_pillar' || (this.ruinBox && this.ruinBox.containsPoint(hit.point))) {
+            this.ruinDiscovered = true;
+            break;
+          }
+        }
+      }
+
+      if (distToRuin <= RUIN_PLAYER_TRIGGER_M && this.activeDemon && !this.activeDemon.isDead) {
+        this.protectorSpawnTimer -= delta;
+        if (this.protectorSpawnTimer <= 0) {
+          const cfg = DEMON_LEVELS[Math.min(DEMON_LEVELS.length - 1, this.currentDemonLevel - 1)];
+          this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
+          this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12));
+        }
+      }
+    }
+
+    this.hudThrottleAccum += delta;
+    if (this.hudThrottleAccum >= 0.25) {
+      this.hudThrottleAccum = 0;
+      this.refreshDevHud(playerPos);
+    }
+
+    // Pulse energy tendrils & slowly dissolve ruin after each level is completed
+    if (this.ruinFading) {
+      this.ruinFadeProgress = Math.min(1, this.ruinFadeProgress + delta * 0.45);
+      const alpha = 1 - this.ruinFadeProgress;
+      this.energyStringMat.opacity = alpha * 0.92;
+      if (this.ruinMesh) {
+        this.ruinMesh.position.y -= delta * 0.65;
+        this.ruinMesh.traverse((c) => {
+          if (c instanceof THREE.Mesh && c.material) {
+            const mats = Array.isArray(c.material) ? c.material : [c.material];
+            for (const m of mats) m.opacity = alpha;
+          }
+        });
+      }
+      if (this.ruinFadeProgress >= 1) {
+        this.clearRuinAndStrings();
+        this.ruinFading = false;
+      }
+    } else if (this.energyStrings.length > 0) {
+      const pulse = 0.35 + 0.25 * Math.sin(performance.now() * 0.005);
+      this.energyStringMat.emissiveIntensity = pulse;
+      if (this.ruinLight) {
+        this.ruinLight.intensity = 1.6 + pulse * 1.4;
+      }
+    }
+
+    for (let i = this.enemyGrenades.length - 1; i >= 0; i--) {
+      const g = this.enemyGrenades[i];
+      g.vel.y -= 15 * delta;
+      g.pos.addScaledVector(g.vel, delta);
+      if (g.pos.y < 0.25) {
+        g.pos.y = 0.25;
+        g.vel.multiplyScalar(0.4);
+      }
+      g.mesh.position.copy(g.pos);
+      g.fuse -= delta;
+      if (g.fuse <= 0) {
+        this.scene.remove(g.mesh);
+        this.enemyGrenades.splice(i, 1);
+        const distToPlayer = g.pos.distanceTo(playerPos);
+        if (distToPlayer < 7.5) {
+          const dmg = Math.round(35 * (1 - distToPlayer / 7.5));
+          this.inventory.applyDamage(dmg, 'Demon Level 5 Grenade');
+          this.player.screenShake = Math.max(this.player.screenShake, 0.38);
+          this.player.playProceduralTone('explosion');
+        }
+      }
+    }
+
+    let corpseFrustum: THREE.Frustum | null = null;
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+      z.update(
+        delta,
+        playerPos,
+        camQuat,
+        this.collision,
+        (dmg, isDemon) => {
+          this.inventory.applyDamage(
+            dmg,
+            isDemon ? 'Demon Zombie Attack' : z.role === 'protector' ? 'Protector Zombie Attack' : 'Zombie Citizen Attack'
+          );
+          this.player.screenShake = Math.max(this.player.screenShake, isDemon ? 0.28 : 0.15);
+          this.player.playProceduralTone('knife');
+        },
+        (origin, target, weapon, level) => this.handleEnemyRangedFire(origin, target, weapon, level),
+        this.ruinPos,
+        this.ruinDiscovered
+      );
+
+      // Keep dead zombie corpses for 30-45s, and NEVER despawn while in the player's sight
+      if (z.isDead && z.corpseTimer <= 0) {
+        if (!corpseFrustum) {
+          this.player.camera.updateMatrixWorld();
+          const projScreen = new THREE.Matrix4().multiplyMatrices(
+            this.player.camera.projectionMatrix,
+            this.player.camera.matrixWorldInverse
+          );
+          corpseFrustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+        }
+        if (!this.isCorpseInPlayerSight(z, corpseFrustum)) {
+          z.destroy(this.scene);
+          this.zombies.splice(i, 1);
+        }
+      }
+    }
+  }
+}
