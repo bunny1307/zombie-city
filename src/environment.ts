@@ -629,19 +629,19 @@ export class CityEnvironment {
 
     if (this.isNight) {
       this.nightSkyGroup.visible = true;
-      // Clear black night sky & subtle distance falloff (no grainy washout)
-      this.fog.color.setHex(0x020305);
-      this.fog.density = 0.011;
-      this.skyUniforms.uTopColor.value.setHex(0x000002);
-      this.skyUniforms.uHorizonColor.value.setHex(0x020306);
+      // Clear black night sky with darkness reduced ~25% for balanced visibility
+      this.fog.color.setHex(0x030407);
+      this.fog.density = 0.0082;
+      this.skyUniforms.uTopColor.value.setHex(0x010104);
+      this.skyUniforms.uHorizonColor.value.setHex(0x03050a);
       this.skyUniforms.uNightMix.value = 1.0;
 
-      this.hemiLight.color.setHex(0x090f18);
-      this.hemiLight.groundColor.setHex(0x010102);
-      this.hemiLight.intensity = 0.095;
+      this.hemiLight.color.setHex(0x0d1522);
+      this.hemiLight.groundColor.setHex(0x020204);
+      this.hemiLight.intensity = 0.125;
 
-      this.dirLight.color.setHex(0x21324c);
-      this.dirLight.intensity = 0.12;
+      this.dirLight.color.setHex(0x2a3f5f);
+      this.dirLight.intensity = 0.16;
 
       // Subtle dim moody window glass at night (no bright neon colors)
       GameMaterials.glassSmoked.emissive.setHex(0x080f16);

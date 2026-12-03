@@ -5,6 +5,7 @@ import { InventorySystem } from './inventory.ts';
 import { ModelLoader } from './modelLoader.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import { SCHOOL_POS } from './buildings/school.ts';
+import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
 
 export type ZombieRole = 'citizen' | 'protector' | 'demon';
 export type EnemyWeaponType = 'none' | 'pistol_rifle' | 'smg_pistol' | 'grenade';
@@ -641,6 +642,8 @@ export class ZombieManager {
   private protectorSpawnTimer = 4.0;
   private hudThrottleAccum = 0;
   private ruinDevHudEl: HTMLElement | null = null;
+  awaitingNextLevelConfirm = false;
+  private isLoadingLevel = false;
   energyStrings: THREE.Mesh[] = [];
   private energyStringMat = new THREE.MeshStandardMaterial({
     color: 0x0e0406,
@@ -689,12 +692,83 @@ export class ZombieManager {
       document.body.appendChild(dev);
       this.ruinDevHudEl = dev;
     }
+
+    const nextBtn = document.getElementById('btn-next-level');
+    if (nextBtn) {
+      nextBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+      nextBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        (nextBtn as HTMLElement).blur();
+        void this.confirmAndLoadNextLevel();
+      });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
+      if (e.code === 'ArrowDown' || e.code === 'ArrowUp' || e.code === 'ArrowRight') {
+        document.getElementById('btn-next-level')?.focus();
+      } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault();
+        void this.confirmAndLoadNextLevel();
+      }
+    });
+  }
+
+  private showLevelCompletePrompt(completedLevel: number, nextLevel: number) {
+    this.awaitingNextLevelConfirm = true;
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+    const overlay = document.getElementById('level-complete-overlay');
+    const titleEl = document.getElementById('lvl-complete-title');
+    const subEl = document.getElementById('lvl-complete-sub');
+    const btnLbl = document.getElementById('btn-next-level-label');
+    if (titleEl) titleEl.innerText = `LEVEL ${completedLevel} COMPLETED!`;
+    if (subEl) subEl.innerText = `Ruin energy cleared. Click below or press [Enter] to load Level ${nextLevel}.`;
+    if (btnLbl) btnLbl.innerText = `Start Level ${nextLevel} [Enter]`;
+    if (overlay) {
+      overlay.style.display = 'flex';
+      document.getElementById('btn-next-level')?.focus();
+    }
+  }
+
+  async confirmAndLoadNextLevel() {
+    if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
+    this.awaitingNextLevelConfirm = false;
+    this.isLoadingLevel = true;
+
+    const overlay = document.getElementById('level-complete-overlay');
+    if (overlay) overlay.style.display = 'none';
+
+    const targetLevel = this.currentDemonLevel;
+    try {
+      showLoadingScreen(`Loading Level ${targetLevel} / 5`, 18, `Clearing Level ${targetLevel - 1} ruin remnants...`);
+      await nextAnimationFrame();
+      this.clearRuinAndStrings();
+      this.ruinFading = false;
+
+      updateLoadingProgress(48, `Scouting random Ruin site for Level ${targetLevel}...`);
+      await nextAnimationFrame();
+
+      updateLoadingProgress(75, `Raising stone pillars, tendrils & Level ${targetLevel} Demon...`);
+      await nextAnimationFrame();
+      await this.spawnNextDemonZombie();
+
+      updateLoadingProgress(96, `Deploying Level ${targetLevel} Protectors...`);
+      await nextAnimationFrame();
+      await hideLoadingScreen();
+    } finally {
+      this.isLoadingLevel = false;
+    }
   }
 
   private refreshDevHud(playerPos: THREE.Vector3) {
     if (!this.ruinDevHudEl) return;
     if (this.allDemonsDefeated) {
       this.ruinDevHudEl.innerText = `DEV: All 5 Ruins Cleared | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
+      return;
+    }
+    if (this.awaitingNextLevelConfirm) {
+      this.ruinDevHudEl.innerText = `Level ${this.currentDemonLevel - 1} Cleared (Ready for Lvl ${this.currentDemonLevel}/5) | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
       return;
     }
     const rPos = this.ruinPos;
@@ -1172,12 +1246,12 @@ export class ZombieManager {
       this.citizenKillCount++;
     }
     if (wasKilled && z.role === 'demon' && z === this.activeDemon) {
+      const completedLevel = this.currentDemonLevel;
       this.activeDemon = null;
       this.ruinFading = true;
       this.currentDemonLevel++;
       if (this.currentDemonLevel <= 5) {
-        this.showBanner(`DEMON ZOMBIE LEVEL ${this.currentDemonLevel - 1} DEFEATED! Spawning Level ${this.currentDemonLevel}...`, 4000);
-        setTimeout(() => void this.spawnNextDemonZombie(), 3200);
+        this.showLevelCompletePrompt(completedLevel, this.currentDemonLevel);
       } else {
         this.allDemonsDefeated = true;
         this.showBanner('VICTORY! ALL 5 DEMON ZOMBIES ANNIHILATED!', 9000);
