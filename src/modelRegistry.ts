@@ -338,5 +338,6 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   cc0_barricade_fixed: { id: 'cc0_barricade_fixed', path: '/models/props/cc0_barricade_fixed.glb', category: 'props', targetHeight: 1.05 },
   cc0_barricade_road: { id: 'cc0_barricade_road', path: '/models/props/cc0_barricade_road.glb', category: 'props', targetHeight: 1.12 },
   barrier_bloody: { id: 'barrier_bloody', path: '/models/props/barrier_bloody.glb', category: 'props', targetHeight: 1.25 },
-  prop_tall_lamp_2: { id: 'prop_tall_lamp_2', path: '/models/props/tall_lamp_2.glb', category: 'props', targetHeight: 1.68 }
+  prop_tall_lamp_2: { id: 'prop_tall_lamp_2', path: '/models/props/tall_lamp_2.glb', category: 'props', targetHeight: 1.68 },
+  vfx_flame_ball: { id: 'vfx_flame_ball', path: '/models/props/anime_vfx.glb', category: 'props', targetLength: 1.25 }
 };

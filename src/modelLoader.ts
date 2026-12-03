@@ -109,14 +109,17 @@ export class ModelLoader {
               side: THREE.DoubleSide
             });
           }
+          const keepEmissive = spec.id === 'vfx_flame_ball';
           return new THREE.MeshLambertMaterial({
             name: src.name ?? '',
             map: src.map ?? null,
             color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
+            emissive: keepEmissive && src.emissive ? src.emissive.clone() : new THREE.Color(0x000000),
+            emissiveIntensity: keepEmissive ? 1.35 : 1.0,
             transparent: src.transparent ?? false,
             opacity: src.opacity ?? 1.0,
             alphaTest: src.alphaTest > 0 ? src.alphaTest : 0,
-            side: isHouseModel ? THREE.DoubleSide : (src.side ?? THREE.FrontSide)
+            side: isHouseModel || keepEmissive ? THREE.DoubleSide : (src.side ?? THREE.FrontSide)
           });
         };
 
