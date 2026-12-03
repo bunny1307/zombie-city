@@ -14,6 +14,7 @@ import { SpatialCollisionSystem } from './collision.ts';
 import { PooledLightManager } from './lightPool.ts';
 import { GrassWorldSystem } from './grassSystem.ts';
 import { InventorySystem } from './inventory.ts';
+import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
 
 class GameApp {
   scene: THREE.Scene;
@@ -95,26 +96,45 @@ class GameApp {
     this.tower10 = new Tower10Building(this.scene, this.player, this.lightPool);
 
     // 7. Populate All GLB Assets + 22 Explorable City Buildings + Instanced GLB Grass + Trees + Hitbox Audit
+    showLoadingScreen('Zombie City', 12, 'Loading 22 city buildings, roads, houses & vehicles...');
     this.worldDecorator = new WorldDecorator(this.scene, this.modelLoader, this.player, this.inventory, this.lightPool);
     this.worldDecorator
       .populateAll()
       .then(async (buildingExclusions) => {
+        updateLoadingProgress(42, 'Generating 3D grass terrain chunks & foliage...');
+        await nextAnimationFrame();
         this.grassSystem = new GrassWorldSystem(buildingExclusions);
         await this.grassSystem.init(this.scene, this.modelLoader);
+
+        updateLoadingProgress(60, 'Placing instanced woodland trees & city cover...');
+        await nextAnimationFrame();
         await this.worldDecorator.placeInstancedGLBTrees((x, z) => this.grassSystem!.isExcluded(x, z));
+
+        updateLoadingProgress(74, 'Configuring horror lighting, lamps, Torch & Lens optics...');
+        await nextAnimationFrame();
         this.horrorSystem.setCityMetas(this.worldDecorator.cityBuildingMetas);
         this.horrorSystem.setInteriorHouses(this.worldDecorator.interiorHouses);
         this.player.setCameraFpvLockCheck(() => this.horrorSystem.checkInsideBuilding(this.player.position));
         await this.horrorSystem.initTorchAndLensAssets(this.modelLoader);
+
+        updateLoadingProgress(88, 'Spawning citizen zombies & locating Ruin Level 1...');
+        await nextAnimationFrame();
         await this.zombieManager.initHorde();
 
+        updateLoadingProgress(96, 'Validating spatial collision & hitbox integrity...');
+        await nextAnimationFrame();
         const audit = this.collision.runAudit(this.player.position);
         this.auditSummary = `${audit.aabbCount + audit.obbCount} boxes (${audit.invalidCount} invalid)`;
         const hBadge = document.getElementById('hitbox-status');
         if (hBadge) hBadge.innerText = `OFF [H] (${this.auditSummary})`;
         console.log('[Hitbox Audit]', audit);
+
+        await hideLoadingScreen();
       })
-      .catch((err) => console.error('WorldDecorator error:', err));
+      .catch(async (err) => {
+        console.error('WorldDecorator error:', err);
+        await hideLoadingScreen();
+      });
 
     this.setupTestingHotkeys();
     window.addEventListener('resize', () => this.onWindowResize());

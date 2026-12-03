@@ -1262,10 +1262,10 @@ export class IndoorHorrorSystem {
 
       if (this.isInsideBuilding) {
         this.wasIndoorsDark = true;
-        this.environment.fog.color.lerp(new THREE.Color(0x010103), Math.min(1, delta * 10));
-        this.environment.fog.density = THREE.MathUtils.lerp(this.environment.fog.density, 0.055, Math.min(1, delta * 10));
-        this.environment.hemiLight.intensity = THREE.MathUtils.lerp(this.environment.hemiLight.intensity, 0.032, Math.min(1, delta * 10));
-        this.environment.dirLight.intensity = THREE.MathUtils.lerp(this.environment.dirLight.intensity, 0.02, Math.min(1, delta * 10));
+        this.environment.fog.color.lerp(new THREE.Color(0x020205), Math.min(1, delta * 10));
+        this.environment.fog.density = THREE.MathUtils.lerp(this.environment.fog.density, 0.041, Math.min(1, delta * 10));
+        this.environment.hemiLight.intensity = THREE.MathUtils.lerp(this.environment.hemiLight.intensity, 0.045, Math.min(1, delta * 10));
+        this.environment.dirLight.intensity = THREE.MathUtils.lerp(this.environment.dirLight.intensity, 0.03, Math.min(1, delta * 10));
       } else if (this.wasIndoorsDark) {
         this.environment.applyCurrentLighting();
         this.wasIndoorsDark = false;
@@ -1273,11 +1273,11 @@ export class IndoorHorrorSystem {
 
       const threatDist = this.getNearestThreatDistance();
       const threatFactor = threatDist < 16 ? Math.max(0, 1 - threatDist / 16) : 0;
-      const darkFactor = this.player.flashlightOn ? 0.08 : 0.28;
-      const tension = Math.min(1, darkFactor + threatFactor * 0.4);
-      const clearRadius = Math.round(56 - tension * 16);
-      const darkAlpha = (0.42 + tension * 0.32).toFixed(2);
-      this.vignetteLayer.style.background = `radial-gradient(circle at center, rgba(0,0,0,0) ${clearRadius}%, rgba(0,0,0,${darkAlpha}) 92%, rgba(0,0,0,0.82) 100%)`;
+      const darkFactor = this.player.flashlightOn ? 0.06 : 0.21;
+      const tension = Math.min(1, darkFactor + threatFactor * 0.35);
+      const clearRadius = Math.round(62 - tension * 14);
+      const darkAlpha = (0.30 + tension * 0.24).toFixed(2);
+      this.vignetteLayer.style.background = `radial-gradient(circle at center, rgba(0,0,0,0) ${clearRadius}%, rgba(0,0,0,${darkAlpha}) 92%, rgba(0,0,0,0.62) 100%)`;
 
       if (this.isInsideBuilding) {
         const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.player.camera.quaternion).normalize();

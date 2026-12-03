@@ -122,6 +122,7 @@ export class PlayerController {
   private static readonly MAX_DECALS = 50;
   private static bulletDecalTex: THREE.CanvasTexture | null = null;
   private audioCtx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private lastStepIndex = -1;
 
@@ -193,6 +194,11 @@ export class PlayerController {
         this.pitch -= dy * sensitivity * this.controlsSettings.getYSign();
         const maxPitch = Math.PI / 2 - 0.05;
         this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+      },
+      onAudioChange: (gain) => {
+        if (this.masterGain && this.audioCtx) {
+          this.masterGain.gain.setTargetAtTime(gain, this.audioCtx.currentTime, 0.015);
+        }
       }
     });
     this.setupEventListeners();
@@ -350,6 +356,8 @@ export class PlayerController {
         (document.activeElement as HTMLElement | null)?.blur?.();
       } else if (e.code === 'KeyO') {
         this.controlsSettings?.toggleSettingsPanel();
+      } else if (e.code === 'KeyM') {
+        this.controlsSettings?.toggleMute();
       } else if (e.code === 'KeyV') {
         this.toggleCameraMode();
       } else if (e.code === 'KeyF') {
@@ -908,6 +916,11 @@ export class PlayerController {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       if (!this.audioCtx) this.audioCtx = new Ctx();
+      if (!this.masterGain) {
+        this.masterGain = this.audioCtx.createGain();
+        this.masterGain.gain.value = this.controlsSettings?.getEffectiveMasterVolume() ?? 1.0;
+        this.masterGain.connect(this.audioCtx.destination);
+      }
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
@@ -946,7 +959,7 @@ export class PlayerController {
       gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterGain ?? ctx.destination);
       src.start(now + startOffset);
       src.stop(now + startOffset + dur + 0.02);
     };
@@ -960,7 +973,7 @@ export class PlayerController {
       gain.gain.setValueAtTime(gainPeak, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterGain ?? ctx.destination);
       osc.start(now);
       osc.stop(now + dur + 0.01);
     };
@@ -1043,7 +1056,7 @@ export class PlayerController {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain ?? ctx.destination);
     src.start(now, Math.random() * 0.4, 0.08);
   }
 
