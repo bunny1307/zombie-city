@@ -37,6 +37,22 @@ const INITIAL_CITIZEN_BATCH = 20;
 const INITIAL_SPAWN_RADIUS_M = 50;
 const RUIN_CITIZEN_EXCLUSION_M = 30;
 const RUIN_PLAYER_TRIGGER_M = 20;
+interface ProtectorLimitConfig {
+  maxActive: number;
+  maxTotal: number;
+}
+
+const PROTECTOR_LIMITS_BY_LEVEL: Record<number, ProtectorLimitConfig> = {
+  1: { maxActive: 15, maxTotal: Infinity },
+  2: { maxActive: 15, maxTotal: Infinity },
+  3: { maxActive: 5, maxTotal: 20 },
+  4: { maxActive: 10, maxTotal: 40 },
+  5: { maxActive: 20, maxTotal: 40 }
+};
+
+function getProtectorLimits(level: number): ProtectorLimitConfig {
+  return PROTECTOR_LIMITS_BY_LEVEL[level] ?? { maxActive: 15, maxTotal: Infinity };
+}
 
 const DEMON_LEVELS: DemonLevelConfig[] = [
   { level: 1, demonHp: 250, demonSpeed: 2.2, demonMeleeDmg: 0, demonWeapon: 'none', protectorCount: 3, armedProtectorCount: 0, protectorHp: 120, protectorSpeed: 3.1, protectorMeleeDmg: 6 },
@@ -54,7 +70,7 @@ function getProtectorSpawnIntervalSec(level: number): number {
 }
 
 interface EnemyGrenade {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   fuse: number;
@@ -800,6 +816,7 @@ export class ZombieManager {
   private zombieProto: THREE.Object3D | null = null;
   private demonProto: THREE.Object3D | null = null;
   private protectorProto: THREE.Object3D | null = null;
+  private flameBallProto: THREE.Object3D | null = null;
   private demonAnims: THREE.AnimationClip[] = [];
   private protectorAnims: THREE.AnimationClip[] = [];
   private lastDemonPos: THREE.Vector3 | null = null;
@@ -823,6 +840,7 @@ export class ZombieManager {
   private ruinFading = false;
   private ruinFadeProgress = 0;
   private protectorSpawnTimer = 4.0;
+  spawnedProtectorsThisLevel = 0;
   private hudThrottleAccum = 0;
   private lastSwordNoticeMs = 0;
   private ruinDevHudEl: HTMLElement | null = null;
@@ -949,6 +967,7 @@ export class ZombieManager {
     this.ruinFading = false;
     this.ruinFadeProgress = 0;
     this.activeDemon = null;
+    this.spawnedProtectorsThisLevel = 0;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -1050,7 +1069,9 @@ export class ZombieManager {
           Math.max(Math.abs(rPos.x), Math.abs(rPos.z)) > 145 ? 'OUTSIDE CITY' : 'CITY'
         }, ${Math.round(playerPos.distanceTo(rPos))}m]`
       : 'Ruin Spawning...';
-    this.ruinDevHudEl.innerText = `${ruinStr} | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
+    const lim = getProtectorLimits(this.currentDemonLevel);
+    const totalStr = Number.isFinite(lim.maxTotal) ? `/${lim.maxTotal}` : '';
+    this.ruinDevHudEl.innerText = `${ruinStr} | Protectors: ${this.getActiveProtectorCount()}/${lim.maxActive} (Spawned: ${this.spawnedProtectorsThisLevel}${totalStr}) | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Kills: ${this.citizenKillCount}`;
   }
 
   private showBanner(html: string, durationMs = 4500) {
@@ -1089,10 +1110,11 @@ export class ZombieManager {
   }
 
   async initHorde() {
-    const [citRes, demRes, protRes] = await Promise.all([
+    const [citRes, demRes, protRes, flameRes] = await Promise.all([
       this.modelLoader.loadById('zombie_base'),
       this.modelLoader.loadById('demon_zombie'),
-      this.modelLoader.loadById('demon_protector')
+      this.modelLoader.loadById('demon_protector'),
+      this.modelLoader.loadById('vfx_flame_ball')
     ]);
     if (!citRes) {
       console.error('Failed to load zombie_base (/models/characters/zombie.glb)');
@@ -1103,6 +1125,7 @@ export class ZombieManager {
     this.demonAnims = demRes?.animations ?? [];
     this.protectorProto = protRes?.object ?? citRes.object;
     this.protectorAnims = protRes?.animations ?? [];
+    this.flameBallProto = flameRes?.object ?? null;
     this.initialPlayerPos.copy(this.player.position);
 
     // Place the Ruin first so citizen zombies strictly avoid its 30m exclusion zone
@@ -1386,7 +1409,18 @@ export class ZombieManager {
     }
   }
 
+  private getActiveProtectorCount(): number {
+    let count = 0;
+    for (const z of this.zombies) {
+      if (z.role === 'protector' && !z.isDead) count++;
+    }
+    return count;
+  }
+
   private spawnOneProtector(center: THREE.Vector3, cfg: DemonLevelConfig, idx: number, levelScale = 1.0) {
+    const limits = getProtectorLimits(cfg.level);
+    if (this.getActiveProtectorCount() >= limits.maxActive) return;
+    if (this.spawnedProtectorsThisLevel >= limits.maxTotal) return;
     const proto = this.protectorProto ?? this.zombieProto;
     if (!proto) return;
     const a = (idx / Math.max(1, cfg.protectorCount)) * Math.PI * 2 + Math.random() * 0.9;
@@ -1412,6 +1446,7 @@ export class ZombieManager {
     );
     this.scene.add(protector.mesh);
     this.zombies.push(protector);
+    this.spawnedProtectorsThisLevel++;
   }
 
   async spawnNextDemonZombie() {
@@ -1421,6 +1456,7 @@ export class ZombieManager {
     const levelScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
     const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap(levelScale);
     this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
+    this.spawnedProtectorsThisLevel = 0;
 
     const demon = new ZombieEntity(
       'demon',
@@ -1585,18 +1621,26 @@ export class ZombieManager {
 
   private handleEnemyRangedFire(origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) {
     if (weapon === 'demon_spell') {
-      const orbMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 10, 8),
-        new THREE.MeshBasicMaterial({ color: 0xff2244 })
-      );
-      orbMesh.position.copy(origin);
+      let orbMesh: THREE.Object3D;
+      if (this.flameBallProto) {
+        orbMesh = this.flameBallProto.clone(true);
+        const s = 0.58 + Math.max(0, level - 3) * 0.12;
+        orbMesh.scale.setScalar(s);
+        orbMesh.position.copy(origin);
+      } else {
+        orbMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.24, 10, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff5500 })
+        );
+        orbMesh.position.copy(origin);
+      }
       this.scene.add(orbMesh);
       const vel = target.clone().sub(origin).normalize().multiplyScalar(17.5);
       this.enemyGrenades.push({
         mesh: orbMesh,
         pos: origin.clone(),
         vel,
-        fuse: 2.0,
+        fuse: 2.2,
         isSpell: true,
         spellDmg: 16 + level * 4
       });
@@ -1701,12 +1745,18 @@ export class ZombieManager {
         this.activeDemon &&
         !this.activeDemon.isDead
       ) {
-        this.protectorSpawnTimer -= delta;
-        if (this.protectorSpawnTimer <= 0) {
-          const cfg = DEMON_LEVELS[Math.min(DEMON_LEVELS.length - 1, this.currentDemonLevel - 1)];
-          const lvlScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
-          this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
-          this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12), lvlScale);
+        const limits = getProtectorLimits(this.currentDemonLevel);
+        if (
+          this.getActiveProtectorCount() < limits.maxActive &&
+          this.spawnedProtectorsThisLevel < limits.maxTotal
+        ) {
+          this.protectorSpawnTimer -= delta;
+          if (this.protectorSpawnTimer <= 0) {
+            const cfg = DEMON_LEVELS[Math.min(DEMON_LEVELS.length - 1, this.currentDemonLevel - 1)];
+            const lvlScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
+            this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
+            this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12), lvlScale);
+          }
         }
       }
     }
@@ -1763,6 +1813,10 @@ export class ZombieManager {
         g.vel.multiplyScalar(0.4);
       }
       g.mesh.position.copy(g.pos);
+      if (g.isSpell) {
+        g.mesh.rotation.y += delta * 7.5;
+        g.mesh.rotation.x += delta * 3.8;
+      }
       g.fuse -= delta;
       const distToPlayer = g.pos.distanceTo(playerPos);
       const spellDirectHit = Boolean(g.isSpell && distToPlayer < 1.35);
