@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ModelLoader } from './modelLoader.ts';
 import { extractPackIslands, extractNamedSubNodes } from './packExtractor.ts';
+import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
+import { SCHOOL_POS } from './buildings/school.ts';
 
 export interface ExclusionRect {
   minX: number;
@@ -37,12 +39,17 @@ export class GrassWorldSystem {
       { minX: -210, maxX: 210, minZ: -12.0, maxZ: 12.0 },
       { minX: 60.0, maxX: 80.0, minZ: -145, maxZ: 145 },
       { minX: -70.0, maxX: -50.0, minZ: -145, maxZ: 145 },
-      { minX: -135, maxX: 135, minZ: -120.0, maxZ: -100.0 },
+      { minX: -165, maxX: 135, minZ: -120.0, maxZ: -100.0 },
       { minX: -210, maxX: 210, minZ: 126.0, maxZ: 154.0 },
       // 5 Main Buildings + Exterior Aprons & Plaza
-      { minX: -18, maxX: 18, minZ: -18, maxZ: 18 },
+      {
+        minX: TOWER_ALPHA_POS.x - 18,
+        maxX: TOWER_ALPHA_POS.x + 18,
+        minZ: TOWER_ALPHA_POS.z - 16,
+        maxZ: TOWER_ALPHA_POS.z + 30
+      },
       { minX: 79, maxX: 128, minZ: 17, maxZ: 53 },
-      { minX: -27, maxX: 27, minZ: -160, maxZ: -118 },
+      { minX: SCHOOL_POS.x - 27, maxX: SCHOOL_POS.x + 27, minZ: SCHOOL_POS.z - 20, maxZ: SCHOOL_POS.z + 22 },
       { minX: 80, maxX: 125, minZ: -51, maxZ: -19 },
       { minX: -96, maxX: -74, minZ: 51, maxZ: 72 },
       // GLB Interior Houses & Suite

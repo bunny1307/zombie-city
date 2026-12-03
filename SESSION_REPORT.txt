@@ -1,0 +1,143 @@
+================================================================================
+ZOMBIE CITY — SESSION IMPLEMENTATION & VERIFICATION REPORT
+Date: 2026-12-02 23:08 IST
+Git Branch: feat/demon-zombies-and-citizens
+Report Path: d:\mygame\zombie-city\SESSION_REPORT.txt
+================================================================================
+
+1. COMPLETED FEATURES & MODIFICATIONS
+--------------------------------------------------------------------------------
+A. Building Relocation, Original Streetlights & Night Mode Lighting
+   - Files: src/buildings/tower10.ts, src/buildings/school.ts, src/environment.ts,
+     src/collision.ts, src/grassSystem.ts, src/zombieManager.ts,
+     src/worldDecorator.ts, src/lightPool.ts
+   - Relocated Tower Alpha to TOWER_ALPHA_POS = { x: 36, z: -150 } and School to
+     SCHOOL_POS = { x: -132, z: -148 }, eliminating road/building/sidewalk overlaps.
+   - Restored default clear black Night Mode ([T] toggles Daylight for testing).
+   - Removed oversized standing tall lamps from streets and restored 132 original
+     procedural dark streetlight poles (PooledLightManager poolSize = 6, color
+     0xd9b882, distance = 26, decay = 1.0, intensity = 6.8) with randomized
+     non-continuous calm/glitch/continuous flicker.
+   - Placed 12 traffic lights at open intersection sidewalk corners.
+
+B. House Floor Lamps (tall_lamp_2.glb), Unpowered Interiors & Indoor Lighting
+   - Files: src/buildings/archBuilder.ts, src/buildings/house2bhk.ts,
+     src/modelRegistry.ts, src/modelLoader.ts, src/indoorHorrorSystem.ts
+   - Disabled powered corridor ceiling tube lighting and lightGlowYellow emission
+     so buildings stay dark and unpowered inside.
+   - Preserved material names in src/modelLoader.ts (cleanAndConvertMaterials) so
+     lamp_light and Lamp_head glow cleanly on all flickering fixtures.
+   - Spawned 98 ceiling lamps (lamp_02.glb) and 10 tall standing floor lamps
+     (tall_lamp_2.glb, 2 per house across 2BHK, West Residence A, West Residence B,
+     Abandoned House F1/F2, Living Room Suite), repositioning WRA_1 to
+     (-119.2, 1.22, 61.6) and Suite_1 to (-120.3, 0.69, 91.2) clear of doorways.
+   - Decreased interior building darkness by ~10% (hemiLight = 0.032,
+     dirLight = 0.02, fog.density = 0.055, fog.color = 0x010103).
+   - Increased interior lamp brightness by +10% with softly diffused falloff
+     (interiorLampLights distance = 7.4, decay = 0.92; ceiling baseIntensity = 1.75;
+     floor baseIntensity = 1.95).
+
+C. Strict Indoors First-Person View (FPV) Enforcement
+   - File: src/player.ts
+   - Added setCameraFpvLockCheck, toggleCameraMode lock, and updateCameraHud.
+   - Automatically switches to FPV upon entering any building or house and blocks
+     [V] / camera button from switching to TPV until back outdoors.
+
+D. Diffused Torch Light & High-Beam (Lens Beam) Flashlight Cone
+   - File: src/indoorHorrorSystem.ts
+   - Replaced hard laser-like edges with soft diffused cone falloff:
+     * Equipped Torch Lens high beam: penumbra = 0.78, decay = 0.55,
+       angle = Math.PI / 6.2 (29.0 deg half-angle), distance = 220m, intensity = 22.0.
+     * Standard Torch: penumbra = 0.85, decay = 0.95, angle = Math.PI / 5.0,
+       distance = 52m, intensity = 14.5.
+
+E. +300% Map-Wide Irregular Blood Stain Density
+   - File: src/indoorHorrorSystem.ts
+   - Optimized addBloodDecal to share 1 unit PlaneGeometry(1, 1) and 4 cached
+     MeshLambertMaterials (1 per procedural irregular blood texture).
+   - Expanded placeBloodStainsEverywhere() from 96 baseline decals to 411 total
+     blood stains (+328% overall across the map):
+     * 64 intersection, crosswalk, plaza, campus & residential yard decals
+     * 240 procedural road & sidewalk stains across all 6 avenues
+     * 32 police cruiser decals (8 cruisers x 4: hood, roof, road pool, trail)
+     * 30 civilian car decals (10 cars x 3: hood, roadside pool, rear smear)
+     * 9 military vehicle decals (armored tank + 2 humvees)
+     * 36 interior blood pools/smears across buildings & houses
+
+F. Zombie Corpse Despawn Delay (30-45s + Sight Lock) & Sight-Based Pursuit AI
+   - File: src/zombieManager.ts
+   - Corpse Despawn Logic (ZombieEntity.takeDamage / update & ZombieManager.update):
+     * Deceased zombies no longer despawn after 1.8s. Instead, each killed zombie
+       receives totalCorpseDuration = 30 + Math.random() * 15 (30 to 45 seconds)
+       in corpseTimer while smoothly tipping onto the floor (deathFallElapsed).
+     * Added ZombieManager.isCorpseInPlayerSight(z, frustum): once corpseTimer <= 0,
+       the corpse STILL does not despawn while inside the player camera frustum (or
+       < 2.5m close radius) with unobstructed collision.raycastWorld line of sight.
+       It despawns only after expiring AND leaving the player's sight.
+   - Roaming City Zombie Pursuit & Wander Logic (ZombieEntity.checkPlayerInVision):
+     * Roaming city zombies ('citizen') start chasing only when the player comes
+       into unobstructed front sight (<= 24m, dot > 0.2, collision.raycastWorld clear).
+     * Once pursuing, if the player escapes out of sight and beyond the 10-meter
+       escape radius (horizDist > 10.0), the zombie stops following immediately,
+       rotates onto a new random heading, and wanders randomly across city bounds
+       (|x|, |z| <= 156). Returning into sight resumes pursuit cleanly.
+
+================================================================================
+2. BUILD & AUTOMATED VERIFICATION OUTPUT
+--------------------------------------------------------------------------------
+Command: npm run build (tsc && vite build)
+Result : PASS (Exit Code 0)
+Output :
+  > zombie-city@0.1.0 build
+  > tsc && vite build
+  vite v5.4.21 building for production...
+  transforming...
+  34 modules transformed.
+  dist/index.html                 10.13 kB | gzip:   2.72 kB
+  dist/assets/index-CSxz2-a4.js  904.04 kB | gzip: 242.93 kB
+  built in 2.21s
+
+Headless Chrome Verification (verify_final_world.mjs & verify_west_lamps.mjs):
+Result : PASS (Exit Code 0, 0 Runtime Errors)
+Key Observed Metrics:
+  - isNight                    : true (outdoorHemi: 0.095, outdoorDir: 0.12)
+  - proceduralStreetlightCount : 132 (color: "d9b882", intensity: 6.8, distance: 26)
+  - ceilingLampCount           : 98 (all interior pool lights dist: 7.4, decay: 0.92)
+  - floorLampCount             : 10 (all 10 have hasMat: true across 5 houses)
+  - bloodStainCount            : 411 (+328% vs baseline 96; > +300% target)
+  - strictIndoorFpvTests       : PASS across all 10 locations
+      (2BHK House, West Residence A, West Residence B, Abandoned House F1,
+       Living Room Suite, Tower Alpha Lobby, Hospital F1, Police F1,
+       School Hallway, City Bldg 0 -> autoFpv: true, afterKeyV: true,
+       darkIndoors hemi ~0.032, dir ~0.02; outdoor TPV/FPV toggle: PASS)
+  - zombiePursuitTest          :
+      behindChasing: false, inSightChasing: true, hiddenSpotFound: true,
+      escapedChasing: false, movedWhileWandering: true, reSightChasing: true
+  - zombieDespawnTest          :
+      killed: true, totalDur: 41.64s (within 30-45s),
+      aliveShortlyAfterDeath: true, heldWhileInSight: true,
+      despawnedAfterLookAway: true
+  - LENS_BEAM_DIFFUSED         :
+      {"penumbra":0.78,"decay":0.55,"angleDeg":29,"distance":220,"intensity":21.5}
+      (isNight: true)
+  - runtimeErrors              : []
+
+Verified Visual Screenshots Inspected:
+  - 04_night_west_residence_a_tall_lamp.png
+  - 07_night_living_suite_tall_lamp.png
+  - 09_day_check_suite_tall_lamp.png
+  - 10_night_diffused_lens_beam.png
+  - 11_day_road_and_car_blood_density.png
+  - 10_night_WRA_1.png & 11_day_WRA_1.png (WRA_1 corner placement verified unobstructed)
+
+================================================================================
+3. POWERSHELL CLOSE ANTIGRAVITY & SYSTEM SHUTDOWN COMMANDS
+--------------------------------------------------------------------------------
+Executed via asynchronous PowerShell worker after completion and response delivery:
+  1. Close Antigravity application:
+     Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }
+     Start-Sleep -Seconds 3
+     Stop-Process -Name 'Antigravity' -Force -ErrorAction SilentlyContinue
+  2. Shut down Windows system via PowerShell:
+     try { Stop-Computer -Force -ErrorAction Stop } catch { shutdown.exe /s /t 5 /f }
+================================================================================

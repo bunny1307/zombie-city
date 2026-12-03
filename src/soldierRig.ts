@@ -56,7 +56,9 @@ export class AnimatedSoldierRig {
   private rightKnee!: THREE.Bone;
 
   private rightHandMount = new THREE.Group();
+  private leftHandMount = new THREE.Group();
   private equippedHandObj: THREE.Object3D | null = null;
+  private equippedLeftTorchObj: THREE.Object3D | null = null;
 
   private idlePhase = 0;
   private walkCycle = 0;
@@ -137,6 +139,14 @@ export class AnimatedSoldierRig {
       this.rightElbow.add(this.rightHandMount);
       if (this.equippedHandObj) {
         this.rightHandMount.add(this.equippedHandObj);
+      }
+
+      // Left hand socket attaches at anatomical LEFT palm (+0.26m distal from +X elbow) for permanent torch
+      this.leftHandMount.position.set(0.26, -0.015, 0.015);
+      this.leftHandMount.rotation.set(Math.PI / 2, -Math.PI / 2, 0);
+      this.leftElbow.add(this.leftHandMount);
+      if (this.equippedLeftTorchObj) {
+        this.leftHandMount.add(this.equippedLeftTorchObj);
       }
 
       const bones = [
@@ -320,6 +330,27 @@ export class AnimatedSoldierRig {
     if (obj) {
       this.rightHandMount.add(obj);
     }
+  }
+
+  /** Attaches the permanent torch model to the anatomical LEFT hand socket. */
+  attachLeftHandTorch(obj: THREE.Object3D | null) {
+    if (this.equippedLeftTorchObj && this.equippedLeftTorchObj.parent === this.leftHandMount) {
+      this.leftHandMount.remove(this.equippedLeftTorchObj);
+    }
+    this.equippedLeftTorchObj = obj;
+    if (obj) {
+      this.leftHandMount.add(obj);
+    }
+  }
+
+  /** Returns left-hand torch emitter position in world space. */
+  getLeftHandWorldPos(tipOffset = 0.2): THREE.Vector3 {
+    const wp = new THREE.Vector3();
+    this.leftHandMount.updateWorldMatrix(true, false);
+    this.leftHandMount.getWorldPosition(wp);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.leftHandMount.getWorldQuaternion(new THREE.Quaternion()));
+    wp.addScaledVector(fwd, tipOffset);
+    return wp;
   }
 
   animate(delta: number, state: SoldierAnimState) {
@@ -621,14 +652,15 @@ export class AnimatedSoldierRig {
         // Natural arm counter-swing: right arm swings forward (-rx) when left leg swings forward (sWalk > 0)!
         const armSwing = (0.48 + 0.42 * this.sprintBlend) * this.moveBlend;
         const swingWave = sWalk * armSwing;
-        lShX = -0.10 + breath * 0.05 * (1 - this.moveBlend) + swingWave;
-        lElY = -0.36 - 0.48 * this.sprintBlend - Math.max(0, -swingWave) * 0.52;
-        rShX = state.flashlightOn
+        // Left arm holds & aims the torch when flashlightOn is active!
+        lShX = state.flashlightOn
           ? -1.22 + (isMoving ? sWalk * 0.08 : breath * 0.03)
-          : -0.10 - breath * 0.05 * (1 - this.moveBlend) - swingWave;
-        rElY = state.flashlightOn
-          ? 0.28
-          : 0.36 + 0.48 * this.sprintBlend + Math.max(0, swingWave) * 0.52;
+          : -0.10 + breath * 0.05 * (1 - this.moveBlend) + swingWave;
+        lElY = state.flashlightOn
+          ? -0.28
+          : -0.36 - 0.48 * this.sprintBlend - Math.max(0, -swingWave) * 0.52;
+        rShX = -0.10 - breath * 0.05 * (1 - this.moveBlend) - swingWave;
+        rElY = 0.36 + 0.48 * this.sprintBlend + Math.max(0, swingWave) * 0.52;
         lShZ = -armDrop + (0.04 * this.moveBlend + Math.sin(this.idlePhase * 0.6) * 0.025 * (1 - this.moveBlend));
         rShZ = armDrop - (0.04 * this.moveBlend + Math.cos(this.idlePhase * 0.6) * 0.025 * (1 - this.moveBlend));
         break;
@@ -687,8 +719,12 @@ export class AnimatedSoldierRig {
       }
     }
 
-    if (state.grip !== 'none' && state.flashlightOn) {
-      rShX -= state.pitch * 0.45;
+    if (this.equippedLeftTorchObj) {
+      this.equippedLeftTorchObj.visible = state.flashlightOn;
+    }
+    if (state.flashlightOn) {
+      lShX -= state.pitch * 0.45;
+      if (state.grip === 'none') rShX -= 0;
     }
 
     this.leftShoulder.rotation.set(lShX, lShY, lShZ);

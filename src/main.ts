@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { PlayerController } from './player.ts';
 import { CityEnvironment } from './environment.ts';
 import { HospitalBuilding } from './buildings/hospital.ts';
-import { SchoolBuilding } from './buildings/school.ts';
+import { SchoolBuilding, SCHOOL_POS } from './buildings/school.ts';
 import { PoliceStationBuilding } from './buildings/police.ts';
 import { House2BHKBuilding } from './buildings/house2bhk.ts';
-import { Tower10Building } from './buildings/tower10.ts';
+import { Tower10Building, TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import { ModelLoader } from './modelLoader.ts';
 import { WorldDecorator } from './worldDecorator.ts';
+import { ZombieManager } from './zombieManager.ts';
+import { IndoorHorrorSystem } from './indoorHorrorSystem.ts';
 import { SpatialCollisionSystem } from './collision.ts';
 import { PooledLightManager } from './lightPool.ts';
 import { GrassWorldSystem } from './grassSystem.ts';
@@ -24,6 +26,8 @@ class GameApp {
   environment: CityEnvironment;
   modelLoader: ModelLoader;
   worldDecorator: WorldDecorator;
+  zombieManager: ZombieManager;
+  horrorSystem: IndoorHorrorSystem;
   grassSystem: GrassWorldSystem | null = null;
 
   hospital: HospitalBuilding;
@@ -75,9 +79,13 @@ class GameApp {
     this.inventory = new InventorySystem(this.scene, this.modelLoader);
     this.player.setInventory(this.inventory);
     this.inventory.preloadAssets();
+    this.zombieManager = new ZombieManager(this.scene, this.collision, this.player, this.inventory, this.modelLoader);
+    this.player.zombieManager = this.zombieManager;
 
     // 5. Environment (Roads, Sidewalks, Grass Ground, Batched Trees, Sky)
     this.environment = new CityEnvironment(this.scene, this.player, this.lightPool);
+    this.horrorSystem = new IndoorHorrorSystem(this.scene, this.player, this.environment, this.collision);
+    this.horrorSystem.setZombieManager(this.zombieManager);
 
     // 6. Build All 5 Main Explorable Buildings (Batched Static Meshes + Pooled Lights)
     this.hospital = new HospitalBuilding(this.scene, this.player, this.lightPool);
@@ -94,6 +102,11 @@ class GameApp {
         this.grassSystem = new GrassWorldSystem(buildingExclusions);
         await this.grassSystem.init(this.scene, this.modelLoader);
         await this.worldDecorator.placeInstancedGLBTrees((x, z) => this.grassSystem!.isExcluded(x, z));
+        this.horrorSystem.setCityMetas(this.worldDecorator.cityBuildingMetas);
+        this.horrorSystem.setInteriorHouses(this.worldDecorator.interiorHouses);
+        this.player.setCameraFpvLockCheck(() => this.horrorSystem.checkInsideBuilding(this.player.position));
+        await this.horrorSystem.initTorchAndLensAssets(this.modelLoader);
+        await this.zombieManager.initHorde();
 
         const audit = this.collision.runAudit(this.player.position);
         this.auditSummary = `${audit.aabbCount + audit.obbCount} boxes (${audit.invalidCount} invalid)`;
@@ -128,17 +141,19 @@ class GameApp {
     }
 
     if (this.locationBanner) {
-      if (y > 34 && Math.abs(x) < 15 && Math.abs(z) < 15) {
-        this.locationBanner.innerText = '🏢 Tower Alpha - Rooftop Helipad & Gunship (Spawn)';
-      } else if (y >= 1 && y <= 34 && Math.abs(x) < 15 && Math.abs(z) < 15) {
+      const tx = Math.abs(x - TOWER_ALPHA_POS.x);
+      const tz = Math.abs(z - TOWER_ALPHA_POS.z);
+      if (y > 34 && tx < 15 && tz < 15) {
+        this.locationBanner.innerText = '🏢 Tower Alpha - Rooftop Helipad & Gunship';
+      } else if (y >= 1 && y <= 34 && tx < 15 && tz < 15) {
         const floor = Math.floor(y / 3.6);
         this.locationBanner.innerText = `🏢 Tower Alpha - Floor ${floor} Interior`;
-      } else if (Math.abs(x) < 13 && Math.abs(z) < 13 && y < 1) {
+      } else if (tx < 13 && tz < 13 && y < 1) {
         this.locationBanner.innerText = '🏢 Tower Alpha - Ground Lobby';
       } else if (Math.abs(x - 105) < 23 && Math.abs(z - 35) < 18) {
         const hFloor = y > 3.5 ? (y > 7.5 ? 'Rooftop' : 'Floor 2') : 'Ground Floor';
         this.locationBanner.innerText = `🏥 Metro General Hospital (${hFloor})`;
-      } else if (Math.abs(x - 0) < 27 && Math.abs(z - (-140)) < 20) {
+      } else if (Math.abs(x - SCHOOL_POS.x) < 27 && Math.abs(z - SCHOOL_POS.z) < 20) {
         const sFloor = y > 7.5 ? 'Rooftop' : (y > 3.5 ? 'Floor 2 (Library & Study Wing)' : 'Ground Floor (Classrooms & Lockers)');
         this.locationBanner.innerText = `🏫 Civic Central Academy (${sFloor})`;
       } else if (Math.abs(x - 105) < 20 && Math.abs(z - (-35)) < 16) {
@@ -155,7 +170,7 @@ class GameApp {
         this.locationBanner.innerText = `🏚️ Abandoned 2-Story House (${abFloor})`;
       } else if (Math.abs(x - (-115)) < 8 && Math.abs(z - 95) < 8) {
         this.locationBanner.innerText = '🛋️ Furnished Living / Kitchen / Bedroom Suite';
-      } else if (Math.abs(x) < 12 && Math.abs(z - 36) < 12) {
+      } else if (Math.abs(x - (TOWER_ALPHA_POS.x - 1)) < 12 && Math.abs(z - (TOWER_ALPHA_POS.z + 25)) < 10) {
         this.locationBanner.innerText = '🪖 Military Quarantine Checkpoint (Tank & Tactical 4x4)';
       } else {
         const cityMatch = this.worldDecorator.cityBuildingMetas.find(
@@ -186,6 +201,8 @@ class GameApp {
     const delta = Math.min(Math.max(elapsedMs / 1000, 0.001), 0.08);
 
     this.player.update(delta);
+    this.zombieManager.update(delta);
+    this.horrorSystem.update(delta);
     this.inventory.updatePickups(this.player.position, delta);
     this.lightPool.update(this.player.position, this.environment.isNight, delta);
     this.worldDecorator.updateVisibility(this.player.position);

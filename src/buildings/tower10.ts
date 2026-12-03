@@ -4,12 +4,14 @@ import { PlayerController } from '../player.ts';
 import { ArchBuilder } from './archBuilder.ts';
 import { PooledLightManager } from '../lightPool.ts';
 
+export const TOWER_ALPHA_POS = { x: 36, z: -150 } as const;
+
 export class Tower10Building {
   group = new THREE.Group();
   arch: ArchBuilder;
 
-  posX = 0;
-  posZ = 0;
+  posX = TOWER_ALPHA_POS.x;
+  posZ = TOWER_ALPHA_POS.z;
   width = 24;
   depth = 24;
   totalFloors = 10;

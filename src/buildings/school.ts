@@ -5,12 +5,14 @@ import { ArchBuilder } from './archBuilder.ts';
 import { ProceduralTextures } from '../textures.ts';
 import { PooledLightManager } from '../lightPool.ts';
 
+export const SCHOOL_POS = { x: -132, z: -148 } as const;
+
 export class SchoolBuilding {
   group = new THREE.Group();
   arch: ArchBuilder;
 
-  posX = 0;
-  posZ = -140;
+  posX = SCHOOL_POS.x;
+  posZ = SCHOOL_POS.z;
   width = 50;
   depth = 36;
   floorHeight = 4.0;
