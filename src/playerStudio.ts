@@ -359,7 +359,14 @@ async function initPlayerStudio() {
   // Expose debug handle cleanly for headless verification
   (window as unknown as { __playerStudio?: Record<string, unknown> }).__playerStudio = {
     setItem: (id: string) => { holdSel.value = id; return equipHoldable(id); },
-    setAnim: (k: string) => { currentAnimKey = k; renderAnimButtons(); },
+    setAnim: (k: string) => {
+      currentAnimKey = k;
+      renderAnimButtons();
+      if (!overrideActive) {
+        soldier.animateStudioPreview(0.016, currentAnimKey, { grip: currentGrip, flashlightOn: chkTorch.checked });
+        syncSlidersFromRig();
+      }
+    },
     setOverride: (p: [number, number, number], rDeg: [number, number, number], s: number) => {
       posX.value = String(p[0]); posY.value = String(p[1]); posZ.value = String(p[2]);
       rotX.value = String(rDeg[0]); rotY.value = String(rDeg[1]); rotZ.value = String(rDeg[2]);

@@ -527,21 +527,41 @@ export class AnimatedSoldierRig {
     this.rightHandMount.rotation.set(Math.PI / 2, Math.PI / 2, 0);
   }
 
-  private static readonly SWORD_GRIP_QUAT = new THREE.Quaternion().setFromUnitVectors(
+  private static readonly KNIFE_GRIP_QUAT = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 0, -1),
     new THREE.Vector3(0.06, 0.71, 0.70).normalize()
   );
 
-  private static readonly GUN_GRIP_QUAT = (() => {
-    const barrel = new THREE.Vector3(-0.91, -0.40, -0.04).normalize();
-    const zAx = barrel.negate();
-    const yRaw = new THREE.Vector3(0.0, 0.05, 1.0).normalize();
-    const yAx = yRaw.clone().addScaledVector(zAx, -yRaw.dot(zAx)).normalize();
-    const xAx = new THREE.Vector3().crossVectors(yAx, zAx).normalize();
-    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAx, yAx, zAx));
-  })();
+  // Calibrated fantasy_sword grips: shared base pose for idle/jump/slash/jump_attack, dedicated pose for run
+  private static readonly SWORD_GRIP_EULER = new THREE.Euler(
+    Math.PI,
+    THREE.MathUtils.degToRad(25),
+    THREE.MathUtils.degToRad(60),
+    'XYZ'
+  );
+  private static readonly SWORD_RUN_GRIP_EULER = new THREE.Euler(
+    Math.PI,
+    THREE.MathUtils.degToRad(-10),
+    THREE.MathUtils.degToRad(-89),
+    'XYZ'
+  );
 
-  private applyHandMountSeat(mode: 'sword' | 'gun' | 'pistol') {
+  // Calibrated gun grip applied across all firearm animations (rifle_idle, gunplay, draw, run)
+  private static readonly GUN_GRIP_EULER = new THREE.Euler(
+    THREE.MathUtils.degToRad(4),
+    THREE.MathUtils.degToRad(86),
+    THREE.MathUtils.degToRad(104),
+    'XYZ'
+  );
+
+  private static seatModeForGrip(grip: WeaponGripPose): 'sword' | 'sword_run' | 'knife' | 'gun' | 'pistol' {
+    if (grip === 'sword') return 'sword';
+    if (grip === 'knife') return 'knife';
+    if (grip === 'pistol') return 'pistol';
+    return 'gun';
+  }
+
+  private applyHandMountSeat(mode: 'sword' | 'sword_run' | 'knife' | 'gun' | 'pistol') {
     if (this.mountOverridePos && this.mountOverrideRot) {
       this.rightHandMount.position.copy(this.mountOverridePos);
       this.rightHandMount.rotation.copy(this.mountOverrideRot);
@@ -550,17 +570,19 @@ export class AnimatedSoldierRig {
       }
       return;
     }
-    if (mode === 'sword') {
-      // Shift slightly forward/out into palm fingers so leather hilt hugs the glove cleanly
+    if (mode === 'sword_run') {
+      this.rightHandMount.position.set(-0.165, -0.04, -0.02);
+      this.rightHandMount.rotation.copy(AnimatedSoldierRig.SWORD_RUN_GRIP_EULER);
+    } else if (mode === 'sword') {
+      this.rightHandMount.position.set(-0.165, -0.04, -0.115);
+      this.rightHandMount.rotation.copy(AnimatedSoldierRig.SWORD_GRIP_EULER);
+    } else if (mode === 'knife') {
       this.rightHandMount.position.set(-0.14, -0.018, 0.015);
-      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.SWORD_GRIP_QUAT);
-    } else if (mode === 'pistol') {
-      this.rightHandMount.position.set(-0.135, -0.018, 0.015);
-      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.GUN_GRIP_QUAT);
+      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.KNIFE_GRIP_QUAT);
     } else {
-      // Long guns: seat trigger/pistol grip inside palm so stock clears shoulder & forend enters left hand
-      this.rightHandMount.position.set(-0.14, -0.022, 0.020);
-      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.GUN_GRIP_QUAT);
+      // Firearms (gun & pistol): apply calibrated mount position and rotation across all gun animations
+      this.rightHandMount.position.set(-0.165, -0.04, -0.02);
+      this.rightHandMount.rotation.copy(AnimatedSoldierRig.GUN_GRIP_EULER);
     }
   }
 
@@ -623,7 +645,7 @@ export class AnimatedSoldierRig {
         act.reset().play();
       }
       updateClipProgress(act);
-      this.applyHandMountSeat('sword');
+      this.applyHandMountSeat(opts.grip === 'knife' ? 'knife' : cName === 'run' ? 'sword_run' : 'sword');
       this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
       return;
     }
@@ -638,6 +660,7 @@ export class AnimatedSoldierRig {
         act.reset().play();
       }
       updateClipProgress(act);
+      this.applyHandMountSeat(AnimatedSoldierRig.seatModeForGrip(opts.grip));
       this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
       return;
     }
@@ -665,7 +688,7 @@ export class AnimatedSoldierRig {
     }
     updateClipProgress(lAct);
     updateClipProgress(uAct);
-    this.applyHandMountSeat(opts.grip === 'pistol' ? 'pistol' : opts.grip === 'sword' || opts.grip === 'knife' ? 'sword' : 'gun');
+    this.applyHandMountSeat(AnimatedSoldierRig.seatModeForGrip(opts.grip));
     this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
   }
 
@@ -771,7 +794,7 @@ export class AnimatedSoldierRig {
       if (clipName === 'run' && this.swordActions.run) {
         this.swordActions.run.timeScale = state.isSprinting ? 1.32 : 0.95;
       }
-      this.applyHandMountSeat('sword');
+      this.applyHandMountSeat(clipName === 'run' ? 'sword_run' : 'sword');
       this.swordMixer.update(delta);
       return;
     }
@@ -1256,17 +1279,7 @@ export class AnimatedSoldierRig {
       )
     );
     if (state.grip === 'sword') {
-      const reverse = this.swordSlashParity % 2 === 1;
-      const swingPitch = atk > 0 ? Math.sin(atk * Math.PI) * (reverse ? -0.45 : 0.65) : 0;
-      const swingRoll = atk > 0 ? Math.sin(atk * Math.PI) * (reverse ? 0.52 : -0.62) : 0;
-      const sprintPitch = atk <= 0 ? 0.35 * this.sprintBlend : 0;
-      this.rightHandMount.quaternion.setFromEuler(
-        new THREE.Euler(
-          Math.PI / 2 - 0.46 + swingPitch + sprintPitch,
-          Math.PI / 2 - 0.22,
-          -0.46 + swingRoll
-        )
-      );
+      this.applyHandMountSeat('sword');
     } else if (isGun && state.aimTarget && !state.isReloading) {
       // Ensure right elbow world matrix is computed with latest bone rotations
       this.rightElbow.updateWorldMatrix(true, false);

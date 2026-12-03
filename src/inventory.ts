@@ -97,7 +97,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'Thompson M1_33',
     worldLength: 0.86,
-    handScale: 0.82,
+    handScale: 1.09,
     fpvScale: 0.92
   },
   kabar_knife: {
@@ -127,7 +127,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_fantasy_sword',
     worldLength: 1.15,
-    handScale: 1.12,
+    handScale: 1.49,
     fpvScale: 0.92
   },
 
@@ -150,7 +150,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'PPSH 41_23',
     worldLength: 0.84,
-    handScale: 0.80,
+    handScale: 1.06,
     fpvScale: 0.90
   },
   pump_shotgun: {
@@ -171,7 +171,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_shotgun',
     worldLength: 1.02,
-    handScale: 0.92,
+    handScale: 1.22,
     fpvScale: 0.96
   },
   assault_rifle: {
@@ -192,7 +192,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_assault_rifle',
     worldLength: 0.92,
-    handScale: 0.88,
+    handScale: 1.17,
     fpvScale: 0.95
   },
   stg44_rifle: {
@@ -213,7 +213,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'STG 44_28',
     worldLength: 0.92,
-    handScale: 0.86,
+    handScale: 1.14,
     fpvScale: 0.94
   },
   m1_garand: {
@@ -234,7 +234,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'M1 Garand_8',
     worldLength: 1.06,
-    handScale: 0.92,
+    handScale: 1.22,
     fpvScale: 0.95
   },
   pistol_9mm: {
@@ -255,7 +255,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_pistol_9mm',
     worldLength: 0.25,
-    handScale: 0.26,
+    handScale: 0.35,
     fpvScale: 0.30
   },
   m1911_pistol: {
@@ -276,7 +276,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'M1911_13',
     worldLength: 0.25,
-    handScale: 0.26,
+    handScale: 0.35,
     fpvScale: 0.30
   },
   nr40_knife: {
