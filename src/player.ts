@@ -584,7 +584,7 @@ export class PlayerController {
 
       if (zHit && (!hit || zHit.distance <= hit.distance)) {
         this.spawnTracer(muzzleOrigin, zHit.point);
-        const blockedByDemonArmor = zHit.zombie.role === 'demon' && zHit.zombie.level <= 2;
+        const blockedByDemonArmor = zHit.zombie.role === 'demon';
         this.spawnImpactSpark(zHit.point, blockedByDemonArmor ? 0x74b9ff : 0xd63031);
         const baseDmg = this.inventory?.activeTemplate?.damage ?? 28;
         const dmg = zHit.isHeadshot ? Math.round(baseDmg * 1.6) : baseDmg;
