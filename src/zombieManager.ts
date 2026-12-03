@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SpatialCollisionSystem } from './collision.ts';
 import { PlayerController } from './player.ts';
 import { InventorySystem } from './inventory.ts';
@@ -103,6 +104,7 @@ export class ZombieEntity {
   private hpCtx: CanvasRenderingContext2D | null = null;
   private hpTexture: THREE.CanvasTexture | null = null;
   private clonedMaterials: THREE.MeshLambertMaterial[] = [];
+  private mixer: THREE.AnimationMixer | null = null;
 
   constructor(
     role: ZombieRole,
@@ -112,7 +114,8 @@ export class ZombieEntity {
     hp: number,
     speed: number,
     meleeDamage: number,
-    weaponType: EnemyWeaponType
+    weaponType: EnemyWeaponType,
+    anims: THREE.AnimationClip[] = []
   ) {
     this.role = role;
     this.level = level;
@@ -123,16 +126,27 @@ export class ZombieEntity {
     this.speed = speed;
     this.meleeDamage = meleeDamage;
 
-    // Demon Zombie is 30% taller and 30% fatter than all other zombies
-    const scale = role === 'demon' ? 1.3 : 1.0;
-    this.collisionRadius = role === 'demon' ? 0.42 * 1.3 : 0.42;
-    this.collisionHeight = 1.75 * scale;
+    // Demon Zombie increases +25% scale per level (L1: 1.0x @ 2.28m, L2: 1.25x, L3: 1.56x, etc.)
+    const levelScale = role === 'demon' ? Math.pow(1.25, Math.max(0, level - 1)) : 1.0;
+    const baseHeight = role === 'demon' ? 2.28 : role === 'protector' ? 1.92 : 1.75;
+    this.collisionRadius = (role === 'demon' ? 0.52 : 0.42) * levelScale;
+    this.collisionHeight = baseHeight * levelScale;
 
     this.mesh = new THREE.Group();
     this.mesh.position.copy(this.position);
 
-    this.modelRoot = proto.clone(true);
-    this.modelRoot.scale.multiplyScalar(scale);
+    // Clone with SkeletonUtils so rigged SkinnedMeshes (demon.glb & slasher necromorph) bind bones cleanly
+    const innerModel = cloneSkinned(proto);
+    this.modelRoot = new THREE.Group();
+    this.modelRoot.add(innerModel);
+    this.modelRoot.scale.setScalar(levelScale);
+
+    if (anims.length > 0) {
+      this.mixer = new THREE.AnimationMixer(innerModel);
+      const action = this.mixer.clipAction(anims[0]);
+      action.timeScale = 0.85 + Math.random() * 0.35;
+      action.play();
+    }
 
     // Share prototype materials across all zombies so GPU batches/state stay tiny (cloned lazily only if setBodyColor is called)
     this.mesh.add(this.modelRoot);
@@ -144,7 +158,7 @@ export class ZombieEntity {
         weaponType === 'grenade' ? new THREE.SphereGeometry(0.13, 8, 8) : new THREE.BoxGeometry(0.09, 0.12, 0.55),
         new THREE.MeshLambertMaterial({ color: gunColor })
       );
-      gunMesh.position.set(0.28, 1.45 * scale, 0.65 * scale);
+      gunMesh.position.set(0.28 * levelScale, 1.45 * levelScale, 0.65 * levelScale);
       this.mesh.add(gunMesh);
     }
 
@@ -434,13 +448,14 @@ export class ZombieEntity {
     }
 
     if (this.isFloatingInRuin) {
-      const t = performance.now() * 0.0022;
-      this.position.y = this.baseFloatY + Math.sin(t) * 0.22;
+      const t = performance.now() * 0.0014;
+      const floatAmp = 0.36 * Math.pow(1.25, Math.max(0, this.level - 1));
+      this.position.y = this.baseFloatY + Math.sin(t) * floatAmp;
       this.mesh.position.copy(this.position);
       this.yaw = Math.atan2(toPlayer.x, toPlayer.z);
       this.mesh.rotation.y = this.yaw;
-      this.modelRoot.rotation.z = Math.sin(t * 0.8) * 0.04;
-      this.modelRoot.rotation.x = 0.06;
+      this.modelRoot.rotation.z = Math.sin(t * 0.7) * 0.04;
+      this.modelRoot.rotation.x = Math.cos(t * 0.85) * 0.04;
       if (ruinDiscovered && this.weaponType !== 'none' && dist < 42 && dist > 3.5) {
         this.rangedCooldown -= delta;
         if (this.rangedCooldown <= 0) {
@@ -593,6 +608,9 @@ export class ZombieEntity {
     this.modelRoot.position.y = bob;
     this.modelRoot.rotation.z = sway;
     this.modelRoot.rotation.x = pitch;
+    if (this.mixer && dist < 55) {
+      this.mixer.update(delta);
+    }
   }
 
   destroy(scene: THREE.Scene) {
@@ -619,6 +637,9 @@ export class ZombieManager {
   allDemonsDefeated = false;
 
   private zombieProto: THREE.Object3D | null = null;
+  private demonProto: THREE.Object3D | null = null;
+  private protectorProto: THREE.Object3D | null = null;
+  private protectorAnims: THREE.AnimationClip[] = [];
   private lastDemonPos: THREE.Vector3 | null = null;
   private enemyGrenades: EnemyGrenade[] = [];
   private bannerEl: HTMLElement | null = null;
@@ -816,12 +837,19 @@ export class ZombieManager {
   }
 
   async initHorde() {
-    const res = await this.modelLoader.loadById('zombie_base');
-    if (!res) {
+    const [citRes, demRes, protRes] = await Promise.all([
+      this.modelLoader.loadById('zombie_base'),
+      this.modelLoader.loadById('demon_zombie'),
+      this.modelLoader.loadById('demon_protector')
+    ]);
+    if (!citRes) {
       console.error('Failed to load zombie_base (/models/characters/zombie.glb)');
       return;
     }
-    this.zombieProto = res.object;
+    this.zombieProto = citRes.object;
+    this.demonProto = demRes?.object ?? citRes.object;
+    this.protectorProto = protRes?.object ?? citRes.object;
+    this.protectorAnims = protRes?.animations ?? [];
     this.initialPlayerPos.copy(this.player.position);
 
     // Place the Ruin first so citizen zombies strictly avoid its 30m exclusion zone
@@ -994,7 +1022,7 @@ export class ZombieManager {
     return { demonFloatPos: new THREE.Vector3(cx, floatY, cz), pillars };
   }
 
-  private async placeRuinOnMap(): Promise<{ center: THREE.Vector3; demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] }> {
+  private async placeRuinOnMap(levelScale = 1.0): Promise<{ center: THREE.Vector3; demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] }> {
     this.clearRuinAndStrings();
     this.ruinDiscovered = false;
     this.ruinFading = false;
@@ -1005,12 +1033,13 @@ export class ZombieManager {
     this.ruinPos = spawnPos.clone();
 
     const ruinRes = await this.modelLoader.loadById('ruin_hill');
-    let demonFloatPos = new THREE.Vector3(spawnPos.x, spawnPos.y + 2.2, spawnPos.z);
+    let demonFloatPos = new THREE.Vector3(spawnPos.x, spawnPos.y + 2.2 * levelScale, spawnPos.z);
     let pillars: THREE.Vector3[] = [];
 
     if (ruinRes) {
       const ruin = ruinRes.object;
-      ruin.position.set(spawnPos.x, spawnPos.y - 0.08, spawnPos.z);
+      ruin.scale.multiplyScalar(levelScale);
+      ruin.position.set(spawnPos.x, spawnPos.y - 0.08 * levelScale, spawnPos.z);
       ruin.rotation.y = Math.random() * Math.PI * 2;
       ruin.traverse((c) => {
         if (c instanceof THREE.Mesh && c.material) {
@@ -1027,14 +1056,15 @@ export class ZombieManager {
       const inspected = this.inspectRuinPillars(ruin, spawnPos);
       demonFloatPos = inspected.demonFloatPos;
       pillars = inspected.pillars;
-      this.ruinBox = new THREE.Box3().setFromObject(ruin).expandByScalar(0.8);
+      this.ruinBox = new THREE.Box3().setFromObject(ruin).expandByScalar(0.8 * levelScale);
 
-      // Register 3 fast lightweight AABB pillar colliders (instead of 58,735-tri mesh raycasts per zombie frame!)
+      // Register 3 fast lightweight AABB pillar colliders scaled cleanly per level
+      const pad = 0.85 * levelScale;
       for (const p of pillars) {
         this.collision.addAABB(
           new THREE.Box3(
-            new THREE.Vector3(p.x - 0.85, spawnPos.y, p.z - 0.85),
-            new THREE.Vector3(p.x + 0.85, Math.max(spawnPos.y + 3.5, p.y), p.z + 0.85)
+            new THREE.Vector3(p.x - pad, spawnPos.y, p.z - pad),
+            new THREE.Vector3(p.x + pad, Math.max(spawnPos.y + 3.5 * levelScale, p.y), p.z + pad)
           ),
           'ruin_pillar'
         );
@@ -1042,7 +1072,7 @@ export class ZombieManager {
     } else {
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * Math.PI * 2 + 0.35;
-        pillars.push(new THREE.Vector3(spawnPos.x + Math.cos(a) * 3.4, spawnPos.y + 4.2, spawnPos.z + Math.sin(a) * 3.4));
+        pillars.push(new THREE.Vector3(spawnPos.x + Math.cos(a) * 3.4 * levelScale, spawnPos.y + 4.2 * levelScale, spawnPos.z + Math.sin(a) * 3.4 * levelScale));
       }
     }
 
@@ -1050,28 +1080,31 @@ export class ZombieManager {
     return { center: spawnPos, demonFloatPos, pillars };
   }
 
-  private createDemonEnergyStrings(demonBasePos: THREE.Vector3, pillars: THREE.Vector3[]) {
+  private createDemonEnergyStrings(demonBasePos: THREE.Vector3, pillars: THREE.Vector3[], levelScale = 1.0) {
     // 18 sinister Vecna-style curved tendrils anchored from Demon back/shoulders/hips/arms to the 3 real pillars
-    this.ruinLight = new THREE.PointLight(0x8a1024, 2.2, 13, 1.1);
-    this.ruinLight.position.set(demonBasePos.x, demonBasePos.y + 1.6, demonBasePos.z);
+    this.ruinLight = new THREE.PointLight(0x8a1024, 2.2, 13 * levelScale, 1.1);
+    this.ruinLight.position.set(demonBasePos.x, demonBasePos.y + 1.6 * levelScale, demonBasePos.z);
     this.scene.add(this.ruinLight);
 
     const bodyOffsets = [
-      new THREE.Vector3(0, 1.95, 0),
-      new THREE.Vector3(0.38, 1.62, 0.14),
-      new THREE.Vector3(-0.38, 1.62, -0.14),
-      new THREE.Vector3(0.34, 1.25, -0.18),
-      new THREE.Vector3(-0.34, 1.25, 0.18),
-      new THREE.Vector3(0, 0.85, 0)
+      new THREE.Vector3(0, 1.95 * levelScale, 0),
+      new THREE.Vector3(0.38 * levelScale, 1.62 * levelScale, 0.14 * levelScale),
+      new THREE.Vector3(-0.38 * levelScale, 1.62 * levelScale, -0.14 * levelScale),
+      new THREE.Vector3(0.34 * levelScale, 1.25 * levelScale, -0.18 * levelScale),
+      new THREE.Vector3(-0.34 * levelScale, 1.25 * levelScale, 0.18 * levelScale),
+      new THREE.Vector3(0, 0.85 * levelScale, 0)
     ];
 
     const rc = new THREE.Raycaster();
+    const tubeRadius = 0.028 * Math.min(2.0, Math.sqrt(levelScale));
     for (let pIdx = 0; pIdx < pillars.length; pIdx++) {
       const pillar = pillars[pIdx];
       for (let sIdx = 0; sIdx < 6; sIdx++) {
         const start = demonBasePos.clone().add(bodyOffsets[sIdx % bodyOffsets.length]);
-        const targetY = pillar.y - 0.3 - sIdx * 0.42;
-        let end = pillar.clone().add(new THREE.Vector3((sIdx % 2 - 0.5) * 0.22, targetY - pillar.y, ((sIdx + 1) % 2 - 0.5) * 0.22));
+        const targetY = pillar.y - (0.3 + sIdx * 0.42) * levelScale;
+        let end = pillar.clone().add(
+          new THREE.Vector3((sIdx % 2 - 0.5) * 0.22 * levelScale, targetY - pillar.y, ((sIdx + 1) % 2 - 0.5) * 0.22 * levelScale)
+        );
 
         // Raycast from Demon body toward pillar stone surface so string cleanly embeds into pillar
         if (this.ruinMesh) {
@@ -1081,18 +1114,18 @@ export class ZombieManager {
           if (len > 0.2) {
             rc.set(start, dir.normalize());
             const hits = rc.intersectObject(this.ruinMesh, true);
-            if (hits.length > 0 && hits[0].distance <= len + 1.5) {
-              end = hits[0].point.clone().addScaledVector(rc.ray.direction, 0.05);
+            if (hits.length > 0 && hits[0].distance <= len + 1.5 * levelScale) {
+              end = hits[0].point.clone().addScaledVector(rc.ray.direction, 0.05 * levelScale);
             }
           }
         }
 
         const mid1 = start.clone().lerp(end, 0.35);
         const mid2 = start.clone().lerp(end, 0.68);
-        mid1.y += (sIdx % 2 === 0 ? 0.18 : -0.22);
-        mid2.y -= 0.15;
+        mid1.y += (sIdx % 2 === 0 ? 0.18 : -0.22) * levelScale;
+        mid2.y -= 0.15 * levelScale;
         const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
-        const tubeGeo = new THREE.TubeGeometry(curve, 14, 0.028, 6, false);
+        const tubeGeo = new THREE.TubeGeometry(curve, 14, tubeRadius, 6, false);
         const mesh = new THREE.Mesh(tubeGeo, this.energyStringMat);
         this.scene.add(mesh);
         this.energyStrings.push(mesh);
@@ -1100,42 +1133,46 @@ export class ZombieManager {
     }
   }
 
-  private spawnOneProtector(center: THREE.Vector3, cfg: DemonLevelConfig, idx: number) {
-    if (!this.zombieProto) return;
+  private spawnOneProtector(center: THREE.Vector3, cfg: DemonLevelConfig, idx: number, levelScale = 1.0) {
+    const proto = this.protectorProto ?? this.zombieProto;
+    if (!proto) return;
     const a = (idx / Math.max(1, cfg.protectorCount)) * Math.PI * 2 + Math.random() * 0.9;
-    const rad = 5.5 + Math.random() * 7.5;
+    const rad = (5.5 + Math.random() * 7.5) * Math.min(1.8, Math.sqrt(levelScale));
     let px = center.x + Math.cos(a) * rad;
     let pz = center.z + Math.sin(a) * rad;
-    if (!this.isSpawnClear(px, pz, 0.5, 1.75, false)) {
-      px = center.x + Math.cos(a) * 4.5;
-      pz = center.z + Math.sin(a) * 4.5;
+    if (!this.isSpawnClear(px, pz, 0.5, 1.92, false)) {
+      px = center.x + Math.cos(a) * 4.5 * levelScale;
+      pz = center.z + Math.sin(a) * 4.5 * levelScale;
     }
     const py = this.collision.findGroundHeightBelow(new THREE.Vector3(px, 2.5, pz), 0.42, 3.0) ?? 0.25;
     const isArmed = idx < cfg.armedProtectorCount || (cfg.level === 5 && Math.random() < 0.5);
     const protector = new ZombieEntity(
       'protector',
       cfg.level,
-      this.zombieProto,
+      proto,
       new THREE.Vector3(px, py, pz),
       cfg.protectorHp,
       cfg.protectorSpeed,
       cfg.protectorMeleeDmg,
-      isArmed ? 'smg_pistol' : 'none'
+      isArmed ? 'smg_pistol' : 'none',
+      this.protectorAnims
     );
     this.scene.add(protector.mesh);
     this.zombies.push(protector);
   }
 
   async spawnNextDemonZombie() {
-    if (!this.zombieProto || this.currentDemonLevel > 5) return;
+    const demProto = this.demonProto ?? this.zombieProto;
+    if (!demProto || this.currentDemonLevel > 5) return;
     const cfg = DEMON_LEVELS[this.currentDemonLevel - 1];
-    const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap();
+    const levelScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
+    const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap(levelScale);
     this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
 
     const demon = new ZombieEntity(
       'demon',
       cfg.level,
-      this.zombieProto,
+      demProto,
       demonFloatPos,
       cfg.demonHp,
       cfg.demonSpeed,
@@ -1148,11 +1185,11 @@ export class ZombieManager {
     this.zombies.push(demon);
     this.activeDemon = demon;
 
-    this.createDemonEnergyStrings(demonFloatPos, pillars);
+    this.createDemonEnergyStrings(demonFloatPos, pillars, levelScale);
 
     // Default initial protectors (3 at Level 1)
     for (let i = 0; i < cfg.protectorCount; i++) {
-      this.spawnOneProtector(spawnPos, cfg, i);
+      this.spawnOneProtector(spawnPos, cfg, i, levelScale);
     }
 
     const modeText =
@@ -1360,8 +1397,9 @@ export class ZombieManager {
         this.protectorSpawnTimer -= delta;
         if (this.protectorSpawnTimer <= 0) {
           const cfg = DEMON_LEVELS[Math.min(DEMON_LEVELS.length - 1, this.currentDemonLevel - 1)];
+          const lvlScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
           this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
-          this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12));
+          this.spawnOneProtector(this.ruinPos, cfg, Math.floor(Math.random() * 12), lvlScale);
         }
       }
     }

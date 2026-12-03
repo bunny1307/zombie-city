@@ -103,15 +103,15 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   },
   demon_zombie: {
     id: 'demon_zombie',
-    path: '/models/characters/demon_zombie.glb',
+    path: '/models/characters/demon.glb',
     category: 'characters',
-    targetHeight: 2.45
+    targetHeight: 2.28
   },
   demon_protector: {
     id: 'demon_protector',
-    path: '/models/characters/demon_protector.glb',
+    path: '/models/characters/zombie_monster_slasher_necromorph.glb',
     category: 'characters',
-    targetHeight: 1.85
+    targetHeight: 1.92
   },
 
   // --- Weapons ---
