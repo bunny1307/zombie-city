@@ -200,13 +200,13 @@ export class IndoorHorrorSystem {
       if (lensRes) {
         this.tpvMountedLens = lensRes.object.clone(true);
         this.tpvMountedLens.rotation.set(0, Math.PI / 2, 0);
-        this.tpvMountedLens.position.set(0, 0, -0.18);
+        this.tpvMountedLens.position.set(0, 0, -0.11);
         this.tpvMountedLens.visible = false;
         tpvTorch.add(this.tpvMountedLens);
 
         this.fpvMountedLens = lensRes.object.clone(true);
         this.fpvMountedLens.rotation.set(0, Math.PI / 2, 0);
-        this.fpvMountedLens.position.set(0, 0, -0.18);
+        this.fpvMountedLens.position.set(0, 0, -0.11);
         this.fpvMountedLens.visible = false;
         fpvTorch.add(this.fpvMountedLens);
       }

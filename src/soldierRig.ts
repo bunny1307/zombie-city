@@ -54,8 +54,10 @@ export class AnimatedSoldierRig {
   private headBone!: THREE.Bone;
   private leftShoulder!: THREE.Bone;
   private leftElbow!: THREE.Bone;
+  private leftHandBone!: THREE.Bone;
   private rightShoulder!: THREE.Bone;
   private rightElbow!: THREE.Bone;
+  private rightHandBone!: THREE.Bone;
   private leftHip!: THREE.Bone;
   private leftKnee!: THREE.Bone;
   private rightHip!: THREE.Bone;
@@ -63,6 +65,9 @@ export class AnimatedSoldierRig {
 
   private rightHandMount = new THREE.Group();
   private leftHandMount = new THREE.Group();
+  private mountOverridePos: THREE.Vector3 | null = null;
+  private mountOverrideRot: THREE.Euler | null = null;
+  private mountOverrideScale: number | null = null;
   private equippedHandObj: THREE.Object3D | null = null;
   private equippedLeftTorchObj: THREE.Object3D | null = null;
 
@@ -129,6 +134,11 @@ export class AnimatedSoldierRig {
       this.leftElbow.position.set(0.24, 0, 0);
       this.leftShoulder.add(this.leftElbow);
 
+      this.leftHandBone = new THREE.Bone();
+      this.leftHandBone.name = 'leftHand';
+      this.leftHandBone.position.set(0.31, 0, 0); // wrist at world X = +0.72m
+      this.leftElbow.add(this.leftHandBone);
+
       // Anatomical RIGHT arm (-X) — matches right hand in FPV and screen right in TPV!
       this.rightShoulder = new THREE.Bone();
       this.rightShoulder.name = 'rightShoulder';
@@ -140,6 +150,11 @@ export class AnimatedSoldierRig {
       this.rightElbow.name = 'rightElbow';
       this.rightElbow.position.set(-0.24, 0, 0);
       this.rightShoulder.add(this.rightElbow);
+
+      this.rightHandBone = new THREE.Bone();
+      this.rightHandBone.name = 'rightHand';
+      this.rightHandBone.position.set(-0.31, 0, 0); // wrist at world X = -0.72m
+      this.rightElbow.add(this.rightHandBone);
 
       // Anatomical LEFT leg (+X) & RIGHT leg (-X)
       this.leftHip = new THREE.Bone();
@@ -162,19 +177,20 @@ export class AnimatedSoldierRig {
       this.rightKnee.position.set(0, -0.43, 0);
       this.rightHip.add(this.rightKnee);
 
-      // Right hand socket attaches at anatomical RIGHT palm (-0.26m distal from -X elbow)
-      this.rightHandMount.name = 'rightHand';
-      this.rightHandMount.position.set(-0.26, -0.015, 0.015);
+      // Right hand socket attaches inside anatomical RIGHT palm (-0.12m from -0.72 wrist = -0.84m world)
+      this.rightHandMount.name = 'rightHandMount';
+      this.rightHandMount.position.set(-0.12, -0.015, 0.015);
       this.rightHandMount.rotation.set(Math.PI / 2, Math.PI / 2, 0);
-      this.rightElbow.add(this.rightHandMount);
+      this.rightHandBone.add(this.rightHandMount);
       if (this.equippedHandObj) {
         this.rightHandMount.add(this.equippedHandObj);
       }
 
-      // Left hand socket attaches at anatomical LEFT palm (+0.26m distal from +X elbow) for permanent torch
-      this.leftHandMount.position.set(0.26, -0.015, 0.015);
+      // Left hand socket attaches inside anatomical LEFT palm (+0.12m from +0.72 wrist = +0.84m world)
+      this.leftHandMount.name = 'leftHandMount';
+      this.leftHandMount.position.set(0.12, -0.015, 0.015);
       this.leftHandMount.rotation.set(Math.PI / 2, -Math.PI / 2, 0);
-      this.leftElbow.add(this.leftHandMount);
+      this.leftHandBone.add(this.leftHandMount);
       if (this.equippedLeftTorchObj) {
         this.leftHandMount.add(this.equippedLeftTorchObj);
       }
@@ -190,7 +206,9 @@ export class AnimatedSoldierRig {
         this.leftHip,       // 7 (+X)
         this.leftKnee,      // 8 (+X)
         this.rightHip,      // 9 (-X)
-        this.rightKnee      // 10 (-X)
+        this.rightKnee,     // 10 (-X)
+        this.leftHandBone,  // 11 (+X glove)
+        this.rightHandBone  // 12 (-X glove)
       ];
 
       this.root.add(this.rootPelvis);
@@ -258,7 +276,7 @@ export class AnimatedSoldierRig {
               b0 = kneeBone; w0 = 1;
             }
           } else if (y >= 1.20 && y <= 1.56 && x > 0.17) {
-            // Anatomical LEFT arm (+X -> bones 3 & 4)
+            // Anatomical LEFT arm (+X -> bones 3, 4 & wrist/glove 11)
             if (x < 0.26) {
               const t = (x - 0.17) / 0.09;
               b0 = 3; w0 = t;
@@ -269,11 +287,17 @@ export class AnimatedSoldierRig {
               const t = (x - 0.41) / 0.08;
               b0 = 4; w0 = t;
               b1 = 3; w1 = 1 - t;
-            } else {
+            } else if (x < 0.69) {
               b0 = 4; w0 = 1;
+            } else if (x < 0.75) {
+              const t = (x - 0.69) / 0.06;
+              b0 = 11; w0 = t;
+              b1 = 4; w1 = 1 - t;
+            } else {
+              b0 = 11; w0 = 1;
             }
           } else if (y >= 1.20 && y <= 1.56 && x < -0.17) {
-            // Anatomical RIGHT arm (-X -> bones 5 & 6)
+            // Anatomical RIGHT arm (-X -> bones 5, 6 & wrist/glove 12)
             if (x > -0.26) {
               const t = (-0.17 - x) / 0.09;
               b0 = 5; w0 = t;
@@ -284,8 +308,14 @@ export class AnimatedSoldierRig {
               const t = (-0.41 - x) / 0.08;
               b0 = 6; w0 = t;
               b1 = 5; w1 = 1 - t;
-            } else {
+            } else if (x > -0.69) {
               b0 = 6; w0 = 1;
+            } else if (x > -0.75) {
+              const t = (-0.69 - x) / 0.06;
+              b0 = 12; w0 = t;
+              b1 = 6; w1 = 1 - t;
+            } else {
+              b0 = 12; w0 = 1;
             }
           } else if (y > 1.49) {
             if (y < 1.56) {
@@ -412,6 +442,7 @@ export class AnimatedSoldierRig {
         'head.quaternion',
         'leftShoulder.quaternion',
         'leftElbow.quaternion',
+        'leftHand.quaternion',
         'rightShoulder.quaternion',
         'rightElbow.quaternion',
         'rightHand.quaternion'
@@ -481,9 +512,10 @@ export class AnimatedSoldierRig {
       this.headBone,
       this.leftShoulder,
       this.leftElbow,
+      this.leftHandBone,
       this.rightShoulder,
       this.rightElbow,
-      this.rightHandMount,
+      this.rightHandBone,
       this.leftHip,
       this.leftKnee,
       this.rightHip,
@@ -491,6 +523,150 @@ export class AnimatedSoldierRig {
     ]) {
       obj.quaternion.identity();
     }
+    this.rightHandMount.position.set(-0.12, -0.015, 0.015);
+    this.rightHandMount.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+  }
+
+  private static readonly SWORD_GRIP_QUAT = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(0.06, 0.71, 0.70).normalize()
+  );
+
+  private static readonly GUN_GRIP_QUAT = (() => {
+    const barrel = new THREE.Vector3(-0.91, -0.40, -0.04).normalize();
+    const zAx = barrel.negate();
+    const yRaw = new THREE.Vector3(0.0, 0.05, 1.0).normalize();
+    const yAx = yRaw.clone().addScaledVector(zAx, -yRaw.dot(zAx)).normalize();
+    const xAx = new THREE.Vector3().crossVectors(yAx, zAx).normalize();
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAx, yAx, zAx));
+  })();
+
+  private applyHandMountSeat(mode: 'sword' | 'gun' | 'pistol') {
+    if (this.mountOverridePos && this.mountOverrideRot) {
+      this.rightHandMount.position.copy(this.mountOverridePos);
+      this.rightHandMount.rotation.copy(this.mountOverrideRot);
+      if (this.equippedHandObj && this.mountOverrideScale !== null) {
+        this.equippedHandObj.scale.setScalar(this.mountOverrideScale);
+      }
+      return;
+    }
+    if (mode === 'sword') {
+      // Shift slightly forward/out into palm fingers so leather hilt hugs the glove cleanly
+      this.rightHandMount.position.set(-0.14, -0.018, 0.015);
+      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.SWORD_GRIP_QUAT);
+    } else if (mode === 'pistol') {
+      this.rightHandMount.position.set(-0.135, -0.018, 0.015);
+      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.GUN_GRIP_QUAT);
+    } else {
+      // Long guns: seat trigger/pistol grip inside palm so stock clears shoulder & forend enters left hand
+      this.rightHandMount.position.set(-0.14, -0.022, 0.020);
+      this.rightHandMount.quaternion.copy(AnimatedSoldierRig.GUN_GRIP_QUAT);
+    }
+  }
+
+  /** Exposes/sets rightHandMount & weapon scale for the interactive `/models.html` grip tuner. */
+  setHandMountOverride(pos: THREE.Vector3 | null, rot: THREE.Euler | null, itemScale: number | null = null) {
+    this.mountOverridePos = pos ? pos.clone() : null;
+    this.mountOverrideRot = rot ? rot.clone() : null;
+    this.mountOverrideScale = itemScale;
+    if (this.equippedHandObj && itemScale !== null) {
+      this.equippedHandObj.scale.setScalar(itemScale);
+    }
+  }
+
+  getHandMountState() {
+    return {
+      pos: this.rightHandMount.position.clone(),
+      rot: new THREE.Euler().setFromQuaternion(this.rightHandMount.quaternion),
+      scale: this.equippedHandObj ? this.equippedHandObj.scale.x : 1
+    };
+  }
+
+  /** Studio/Showcase helper: drives an arbitrary clip cleanly with optional time scrub (`0..1`) for visual inspection. */
+  animateStudioPreview(
+    delta: number,
+    clipKey: string,
+    opts: { grip: WeaponGripPose; paused?: boolean; scrubFrac?: number | null; timeScale?: number; flashlightOn?: boolean }
+  ) {
+    if (!this.loaded || !this.swordMixer) return;
+    if (this.equippedLeftTorchObj) {
+      this.equippedLeftTorchObj.visible = Boolean(opts.flashlightOn);
+    }
+
+    const scale = opts.timeScale ?? 1.0;
+    const isSword = clipKey.startsWith('sword:');
+    const isUnarmed = clipKey === 'unarmed:run';
+    const isDeath = clipKey === 'gun:death';
+
+    const updateClipProgress = (act: THREE.AnimationAction | undefined) => {
+      if (!act) return;
+      if (opts.scrubFrac !== undefined && opts.scrubFrac !== null) {
+        const d = act.getClip().duration || 1;
+        act.paused = false;
+        act.time = Math.max(0, Math.min(d - 0.001, opts.scrubFrac * d));
+        act.timeScale = 0;
+      } else if (opts.paused) {
+        act.timeScale = 0;
+      } else {
+        act.paused = false;
+        act.timeScale = scale;
+      }
+    };
+
+    if (isSword) {
+      if (this.activeMixamoMode !== 'sword') this.resetFromMixamoMode();
+      this.activeMixamoMode = 'sword';
+      const cName = clipKey.slice(6);
+      this.activeSwordAnim = this.playBankAnim(this.swordActions, this.activeSwordAnim, cName, 0.14);
+      const act = this.swordActions[cName];
+      if (act && act.loop === THREE.LoopOnce && act.time >= (act.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
+        act.reset().play();
+      }
+      updateClipProgress(act);
+      this.applyHandMountSeat('sword');
+      this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
+      return;
+    }
+
+    if (isUnarmed || isDeath) {
+      if (this.activeMixamoMode !== 'unarmed') this.resetFromMixamoMode();
+      this.activeMixamoMode = 'unarmed';
+      const cName = isDeath ? 'death' : 'unarmed_run';
+      this.activeGunAnim = this.playBankAnim(this.gunActions, this.activeGunAnim, cName, 0.14);
+      const act = this.gunActions[cName];
+      if (act && isDeath && act.time >= (act.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
+        act.reset().play();
+      }
+      updateClipProgress(act);
+      this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
+      return;
+    }
+
+    // Firearm preview combinations (`gun:rifle_idle`, `gun:gunplay`, `gun:gunplay_rapid`, `gun:draw_gun`, `gun:aim_run`, `gun:run_carry`)
+    if (this.activeMixamoMode !== 'gun') this.resetFromMixamoMode();
+    this.activeMixamoMode = 'gun';
+    const sub = clipKey.replace(/^gun:/, '');
+    const lowerName = sub === 'aim_run' || sub === 'run_carry' ? 'run_lower' : 'idle_lower';
+    const upperName =
+      sub === 'gunplay'
+        ? 'gunplay_upper'
+        : sub === 'gunplay_rapid' || sub === 'aim_run'
+          ? 'gunplay_rapid_upper'
+          : sub === 'draw_gun'
+            ? 'draw_gun_upper'
+            : 'rifle_idle_upper';
+
+    this.activeLowerAnim = this.playBankAnim(this.gunActions, this.activeLowerAnim, lowerName, 0.14);
+    this.activeUpperAnim = this.playBankAnim(this.gunActions, this.activeUpperAnim, upperName, 0.14);
+    const lAct = this.gunActions[lowerName];
+    const uAct = this.gunActions[upperName];
+    if (uAct && upperName === 'draw_gun_upper' && uAct.time >= (uAct.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
+      uAct.reset().play();
+    }
+    updateClipProgress(lAct);
+    updateClipProgress(uAct);
+    this.applyHandMountSeat(opts.grip === 'pistol' ? 'pistol' : opts.grip === 'sword' || opts.grip === 'knife' ? 'sword' : 'gun');
+    this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
   }
 
   /** Returns barrel-tip world position for the right-hand weapon. */
@@ -595,6 +771,7 @@ export class AnimatedSoldierRig {
       if (clipName === 'run' && this.swordActions.run) {
         this.swordActions.run.timeScale = state.isSprinting ? 1.32 : 0.95;
       }
+      this.applyHandMountSeat('sword');
       this.swordMixer.update(delta);
       return;
     }
@@ -634,6 +811,7 @@ export class AnimatedSoldierRig {
       }
 
       this.activeGunAnim = `${this.activeLowerAnim}+${this.activeUpperAnim}`;
+      this.applyHandMountSeat(state.grip === 'pistol' ? 'pistol' : 'gun');
       this.swordMixer.update(delta);
       return;
     }

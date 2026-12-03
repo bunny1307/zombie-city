@@ -175,7 +175,7 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
     id: 'prop_torch',
     path: '/models/props/torch.glb',
     category: 'props',
-    targetLength: 0.34
+    targetLength: 0.21
   },
   prop_torch_lens: {
     id: 'prop_torch_lens',

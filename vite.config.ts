@@ -23,9 +23,11 @@ export default defineConfig({
             return;
           }
           const filePath = path.resolve(process.cwd(), 'public', 'models', '.' + cleanUrl);
-          if (cleanUrl.endsWith('.glb') && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const isGlb = cleanUrl.endsWith('.glb');
+          const isJson = cleanUrl.endsWith('.json');
+          if ((isGlb || isJson) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
             const stat = fs.statSync(filePath);
-            res.setHeader('Content-Type', 'model/gltf-binary');
+            res.setHeader('Content-Type', isGlb ? 'model/gltf-binary' : 'application/json; charset=utf-8');
             res.setHeader('Content-Length', String(stat.size));
             res.setHeader('Cache-Control', 'no-cache');
             if (req.method === 'HEAD') {
@@ -41,6 +43,14 @@ export default defineConfig({
       }
     }
   ],
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.resolve(process.cwd(), 'index.html'),
+        models: path.resolve(process.cwd(), 'models.html')
+      }
+    }
+  },
   server: {
     port: 3000,
     open: false,

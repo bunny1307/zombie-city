@@ -1211,8 +1211,8 @@ export class InventorySystem {
 
         const fb = new THREE.Box3().setFromObject(alignWrap);
         alignWrap.position.sub(fb.getCenter(new THREE.Vector3()));
-        // Shift so the leather grip behind the crossguard sits inside palm origin (0, 0, 0)
-        alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.40;
+        // Shift so the middle of the leather wrap behind the crossguard sits inside palm origin (0, 0, 0)
+        alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.33;
         root.add(alignWrap);
       } else if (tpl.kind === 'ammo') {
         // Center ammo box pickups cleanly without applying firearm barrel rotation/stock offsets

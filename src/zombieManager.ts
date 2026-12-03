@@ -722,6 +722,8 @@ export class ZombieEntity {
       shouldChase = ruinDiscovered;
     }
 
+    const prevX = this.position.x;
+    const prevZ = this.position.z;
     let moving = false;
 
     if (shouldChase) {
@@ -815,15 +817,21 @@ export class ZombieEntity {
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.yaw;
 
-    // Drive Mixamo skeletal walk/run/punch clips for Protectors & Citizens
+    // Drive Mixamo skeletal walk/run/punch clips scaled accurately to true ground movement speed (no skating)
+    const movedHoriz = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+    const actualHorizSpeed = delta > 0.001 ? movedHoriz / delta : 0;
     if (this.role === 'protector' || this.role === 'citizen') {
       if (this.protectorAttackLock > 0) {
         this.protectorAttackLock = Math.max(0, this.protectorAttackLock - delta);
-      } else if (shouldChase && moving && this.animActions['run']) {
+      } else if (shouldChase && moving && actualHorizSpeed > 0.25 && this.animActions['run']) {
         this.playAnim('run', 0.16);
+        this.animActions['run'].timeScale = Math.max(0.75, Math.min(1.65, actualHorizSpeed / 3.08));
       } else if (this.animActions['walk']) {
         this.playAnim('walk', 0.20);
-        this.animActions['walk'].timeScale = shouldChase ? 1.55 : 1.0;
+        // Native Mixamo walk clips advance at ~0.34 m/s; match playback to ground velocity smoothly
+        this.animActions['walk'].timeScale = moving && actualHorizSpeed > 0.1
+          ? Math.max(1.2, Math.min(4.2, actualHorizSpeed / 0.36))
+          : 0.12;
       }
     }
 
@@ -1217,7 +1225,7 @@ export class ZombieManager {
         }
       }
       const finalPos = pos ?? this.findSafeGroundPos(18, 48, 0.45, 1.75);
-      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none', this.citizenAnims);
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 1.55, 8, 'none', this.citizenAnims);
       this.scene.add(citizen.mesh);
       this.zombies.push(citizen);
       this.spawnedCitizenTotal++;
@@ -1254,7 +1262,7 @@ export class ZombieManager {
         }
       }
       const finalPos = chosen ?? this.findSafeGroundPos(52, 170, 0.45, 1.75);
-      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 2.5, 8, 'none', this.citizenAnims);
+      const citizen = new ZombieEntity('citizen', 0, this.zombieProto, finalPos, 120, 1.55, 8, 'none', this.citizenAnims);
       this.scene.add(citizen.mesh);
       this.zombies.push(citizen);
       this.spawnedCitizenTotal++;
