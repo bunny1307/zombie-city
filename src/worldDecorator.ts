@@ -630,17 +630,11 @@ export class WorldDecorator {
       { tpl: 'pistol_9mm', x: -93.4, y: 0.98, z: 54.2, amount: 1 }
     ];
 
-    const ammoBoxTpl = await this.loader.loadById('cc0_ammo_box');
     await Promise.all(ammoDrops.map(async (a) => {
-      if (ammoBoxTpl) {
-        const boxClone = ammoBoxTpl.object.clone(true);
-        boxClone.position.set(a.x, a.y, a.z);
-        this.scene.add(boxClone);
-      }
       if (this.inventory) {
         await this.inventory.registerPickup(
           a.tpl,
-          new THREE.Vector3(a.x, a.y + 0.16, a.z),
+          new THREE.Vector3(a.x, a.y + 0.14, a.z),
           a.amount,
           20
         );

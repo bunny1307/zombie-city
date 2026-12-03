@@ -115,6 +115,12 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   },
 
   // --- Weapons ---
+  weapon_fantasy_sword: {
+    id: 'weapon_fantasy_sword',
+    path: '/models/weapons/gradient_fantasy_sword.glb',
+    category: 'weapons',
+    targetLength: 1.15
+  },
   weapon_shotgun: {
     id: 'weapon_shotgun',
     path: '/models/weapons/pump_shotgun.glb',
@@ -141,6 +147,24 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   },
 
   // --- Props, Medical, Food & Decorations ---
+  ammo_box_general: {
+    id: 'ammo_box_general',
+    path: '/models/ammo/ammo_box.glb',
+    category: 'props',
+    targetLength: 0.36
+  },
+  ammo_box_45_acp: {
+    id: 'ammo_box_45_acp',
+    path: '/models/ammo/ammo_box_remington_xleanbore_45_acp.glb',
+    category: 'props',
+    targetLength: 0.30
+  },
+  ammo_box_556: {
+    id: 'ammo_box_556',
+    path: '/models/ammo/ammo_box_5.56x45.glb',
+    category: 'props',
+    targetLength: 0.30
+  },
   prop_lamp_02: {
     id: 'prop_lamp_02',
     path: '/models/props/lamp_02.glb',
@@ -294,7 +318,7 @@ export const MODEL_REGISTRY: Record<string, ModelSpec> = {
   cc0_fire_alarm: { id: 'cc0_fire_alarm', path: '/models/props/cc0_fire_alarm.glb', category: 'props', targetHeight: 0.22 },
   cc0_wet_floor_sign: { id: 'cc0_wet_floor_sign', path: '/models/props/cc0_wet_floor_sign.glb', category: 'props', targetHeight: 0.68 },
   cc0_steel_shelves: { id: 'cc0_steel_shelves', path: '/models/props/cc0_steel_shelves.glb', category: 'props', targetHeight: 2.1 },
-  cc0_ammo_box: { id: 'cc0_ammo_box', path: '/models/props/cc0_ammo_box.glb', category: 'props', targetLength: 0.36 },
+  cc0_ammo_box: { id: 'cc0_ammo_box', path: '/models/ammo/ammo_box.glb', category: 'props', targetLength: 0.42 },
   cc0_portable_generator: { id: 'cc0_portable_generator', path: '/models/props/cc0_portable_generator.glb', category: 'props', targetHeight: 0.68 },
   cc0_flood_lights: { id: 'cc0_flood_lights', path: '/models/props/cc0_flood_lights.glb', category: 'props', targetHeight: 1.95 },
   cc0_desk_lamp: { id: 'cc0_desk_lamp', path: '/models/props/cc0_desk_lamp.glb', category: 'props', targetHeight: 0.48 },

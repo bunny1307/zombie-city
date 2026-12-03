@@ -115,6 +115,21 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     handScale: 0.42,
     fpvScale: 0.45
   },
+  fantasy_sword: {
+    id: 'fantasy_sword',
+    name: 'Gradient Fantasy Sword',
+    shortName: 'Sword',
+    icon: '⚔️',
+    kind: 'melee',
+    grip: 'sword',
+    damage: 78,
+    maxStack: 1,
+    modelType: 'registry',
+    modelKey: 'weapon_fantasy_sword',
+    worldLength: 1.15,
+    handScale: 1.12,
+    fpvScale: 0.92
+  },
 
   // === ADDITIONAL FIREARMS & KNIVES ===
   ppsh_smg: {
@@ -327,7 +342,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     fpvScale: 0.36
   },
 
-  // === DISTINCT AMMO TYPES (Separate per firearm caliber!) ===
+  // === DISTINCT AMMO TYPES (Using compressed custom Ammo Box GLBs!) ===
   ammo_45_acp: {
     id: 'ammo_45_acp',
     name: '.45 ACP Rounds',
@@ -337,11 +352,11 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     grip: 'none',
     caliber: '45_acp',
     maxStack: 180,
-    modelType: 'classic_pack',
-    modelKey: '45 ACP_14',
-    worldLength: 0.24,
-    handScale: 0.16,
-    fpvScale: 0.16
+    modelType: 'registry',
+    modelKey: 'ammo_box_45_acp',
+    worldLength: 0.28,
+    handScale: 0.20,
+    fpvScale: 0.20
   },
   ammo_9mm_para: {
     id: 'ammo_9mm_para',
@@ -352,11 +367,11 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     grip: 'none',
     caliber: '9mm_para',
     maxStack: 210,
-    modelType: 'classic_pack',
-    modelKey: '9x19mm Parabellum _20',
-    worldLength: 0.24,
-    handScale: 0.16,
-    fpvScale: 0.16
+    modelType: 'registry',
+    modelKey: 'ammo_box_general',
+    worldLength: 0.30,
+    handScale: 0.20,
+    fpvScale: 0.20
   },
   ammo_12_gauge: {
     id: 'ammo_12_gauge',
@@ -367,11 +382,11 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     grip: 'none',
     caliber: '12_gauge',
     maxStack: 60,
-    modelType: 'classic_pack',
-    modelKey: '762x25mm Tokarev _26',
-    worldLength: 0.26,
-    handScale: 0.18,
-    fpvScale: 0.18
+    modelType: 'registry',
+    modelKey: 'ammo_box_general',
+    worldLength: 0.32,
+    handScale: 0.22,
+    fpvScale: 0.22
   },
   ammo_556_nato: {
     id: 'ammo_556_nato',
@@ -382,11 +397,11 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     grip: 'none',
     caliber: '556_nato',
     maxStack: 180,
-    modelType: 'classic_pack',
-    modelKey: '792x33mm Kurz _30',
-    worldLength: 0.26,
-    handScale: 0.16,
-    fpvScale: 0.16
+    modelType: 'registry',
+    modelKey: 'ammo_box_556',
+    worldLength: 0.28,
+    handScale: 0.20,
+    fpvScale: 0.20
   },
   ammo_30_06: {
     id: 'ammo_30_06',
@@ -397,11 +412,11 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     grip: 'none',
     caliber: '30_06',
     maxStack: 80,
-    modelType: 'classic_pack',
-    modelKey: 'M1 Garand Clip_12',
-    worldLength: 0.26,
-    handScale: 0.16,
-    fpvScale: 0.16
+    modelType: 'registry',
+    modelKey: 'ammo_box_general',
+    worldLength: 0.32,
+    handScale: 0.20,
+    fpvScale: 0.20
   },
 
   // === FOOD RATIONS ===
@@ -528,10 +543,11 @@ export class InventorySystem {
     this.scene = scene;
     this.loader = loader;
 
-    // Seed Slot 1 (Thompson M1 SMG), Slot 2 (KA-BAR Knife) & Slot 3 (60 spare .45 ACP rounds for reloading)
+    // Seed Slot 1 (SMG), Slot 2 (Knife), Slot 3 (.45 ACP ammo) & Slot 4 (Glowing Fantasy Sword)
     this.slots[0] = this.createItemFromTemplate('thompson_smg', 1);
     this.slots[1] = this.createItemFromTemplate('kabar_knife', 1);
     this.slots[2] = this.createItemFromTemplate('ammo_45_acp', 60);
+    this.slots[3] = this.createItemFromTemplate('fantasy_sword', 1);
 
     this.buildHotbarDom();
     this.refreshHud();
@@ -1164,59 +1180,99 @@ export class InventorySystem {
       this.stripShadowsAndConvert(obj);
       obj.updateMatrixWorld(true);
 
-      // Center and orient standalone GLB guns so thin muzzle points toward -Z
-      const box = new THREE.Box3().setFromObject(obj);
-      const size = box.getSize(new THREE.Vector3());
-      obj.position.sub(box.getCenter(new THREE.Vector3()));
+      if (tpl.id === 'fantasy_sword') {
+        // Apply natural self-illumination via base gradient texture so sword glows in night with NO outer border/outline
+        this.applySwordNightGlow(obj);
+        // Extract the axis-aligned Sword mesh (ignoring Sketchfab artist pedestal display tilt)
+        let swordMesh: THREE.Mesh | null = null;
+        obj.traverse((c) => {
+          if (!swordMesh && c instanceof THREE.Mesh) swordMesh = c;
+        });
+        const cleanSword = new THREE.Group();
+        if (swordMesh) {
+          const clonedMesh = (swordMesh as THREE.Mesh).clone();
+          clonedMesh.position.set(0, 0, 0);
+          clonedMesh.rotation.set(0, 0, 0);
+          clonedMesh.scale.set(1, 1, 1);
+          cleanSword.add(clonedMesh);
+        } else {
+          cleanSword.add(obj);
+        }
+        cleanSword.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(cleanSword);
+        cleanSword.position.sub(box.getCenter(new THREE.Vector3()));
 
-      const alignWrap = new THREE.Group();
-      alignWrap.add(obj);
-      if (size.x > size.z) {
-        alignWrap.rotation.y = Math.PI / 2;
+        // Raw local geometry has blade pointing along -Y and leather grip/pommel at +Y;
+        // rotate +PI/2 around X so blade projects cleanly forward toward -Z and hilt at +Z.
+        const alignWrap = new THREE.Group();
+        alignWrap.add(cleanSword);
+        alignWrap.rotation.x = Math.PI / 2;
+        alignWrap.updateMatrixWorld(true);
+
+        const fb = new THREE.Box3().setFromObject(alignWrap);
+        alignWrap.position.sub(fb.getCenter(new THREE.Vector3()));
+        // Shift so the leather grip behind the crossguard sits inside palm origin (0, 0, 0)
+        alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.40;
+        root.add(alignWrap);
+      } else if (tpl.kind === 'ammo') {
+        // Center ammo box pickups cleanly without applying firearm barrel rotation/stock offsets
+        const box = new THREE.Box3().setFromObject(obj);
+        obj.position.sub(box.getCenter(new THREE.Vector3()));
+        root.add(obj);
+      } else {
+        // Center and orient standalone GLB guns so thin muzzle points toward -Z
+        const box = new THREE.Box3().setFromObject(obj);
+        const size = box.getSize(new THREE.Vector3());
+        obj.position.sub(box.getCenter(new THREE.Vector3()));
+
+        const alignWrap = new THREE.Group();
+        alignWrap.add(obj);
+        if (size.x > size.z) {
+          alignWrap.rotation.y = Math.PI / 2;
+        }
+        alignWrap.updateMatrixWorld(true);
+
+        // Determine which end (-Z vs +Z) is narrower (barrel) vs taller/wider (stock/hammer)
+        const ab = new THREE.Box3().setFromObject(alignWrap);
+        const zMin = ab.min.z;
+        const zMax = ab.max.z;
+        const zSpan = Math.max(0.01, zMax - zMin);
+        const frontY = this.measureSliceHeight(alignWrap, zMin, zMin + zSpan * 0.22);
+        const backY = this.measureSliceHeight(alignWrap, zMax - zSpan * 0.22, zMax);
+        // Barrel end is vertically thinner than stock/grip/hammer end!
+        if (frontY > backY * 1.15) {
+          alignWrap.rotation.y += Math.PI;
+        }
+
+        alignWrap.updateMatrixWorld(true);
+        const fb = new THREE.Box3().setFromObject(alignWrap);
+        alignWrap.position.sub(fb.getCenter(new THREE.Vector3()));
+        alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.22;
+        root.add(alignWrap);
       }
-      alignWrap.updateMatrixWorld(true);
-
-      // Determine which end (-Z vs +Z) is narrower (barrel) vs taller/wider (stock/hammer)
-      const ab = new THREE.Box3().setFromObject(alignWrap);
-      const zMin = ab.min.z;
-      const zMax = ab.max.z;
-      const zSpan = Math.max(0.01, zMax - zMin);
-      const frontY = this.measureSliceHeight(alignWrap, zMin, zMin + zSpan * 0.22);
-      const backY = this.measureSliceHeight(alignWrap, zMax - zSpan * 0.22, zMax);
-      // Barrel end is vertically thinner than stock/grip/hammer end!
-      if (frontY > backY * 1.15) {
-        alignWrap.rotation.y += Math.PI;
-      }
-
-      alignWrap.updateMatrixWorld(true);
-      const fb = new THREE.Box3().setFromObject(alignWrap);
-      alignWrap.position.sub(fb.getCenter(new THREE.Vector3()));
-      alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.22;
-      root.add(alignWrap);
-    }
-
-    // Visual distinction tint for different ammo calibers using classic bullet meshes
-    if (tpl.kind === 'ammo') {
-      const calColor =
-        tpl.caliber === '12_gauge'
-          ? 0xd63031
-          : tpl.caliber === '9mm_para'
-          ? 0x0984e3
-          : tpl.caliber === '556_nato'
-          ? 0xfdcb6e
-          : tpl.caliber === '30_06'
-          ? 0x6c5ce7
-          : 0xe17055;
-      const clipBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.08, 0.12),
-        new THREE.MeshLambertMaterial({ color: calColor })
-      );
-      clipBox.position.y = -0.02;
-      root.add(clipBox);
     }
 
     this.templateMeshCache.set(templateId, root);
     return root;
+  }
+
+  private applySwordNightGlow(obj: THREE.Object3D) {
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !child.material) return;
+      const makeGlowMat = (m: THREE.Material) => {
+        const cloned = m.clone();
+        if (cloned instanceof THREE.MeshLambertMaterial || cloned instanceof THREE.MeshStandardMaterial) {
+          cloned.emissive = new THREE.Color(0xdcf4ff);
+          cloned.emissiveMap = cloned.map ?? null;
+          cloned.emissiveIntensity = cloned.map ? 0.92 : 0.45;
+          cloned.needsUpdate = true;
+        }
+        return cloned;
+      };
+      child.material = Array.isArray(child.material)
+        ? child.material.map(makeGlowMat)
+        : makeGlowMat(child.material);
+    });
   }
 
   private measureSliceHeight(obj: THREE.Object3D, z0: number, z1: number): number {

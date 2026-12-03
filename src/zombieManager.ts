@@ -262,8 +262,15 @@ export class ZombieEntity {
     this.hpTexture!.needsUpdate = true;
   }
 
-  takeDamage(amount: number): boolean {
+  takeDamage(amount: number, source: 'sword' | 'knife' | 'gun' | 'explosion' = 'gun'): boolean {
     if (this.isDead) return false;
+    // Level 1 & Level 2 Demons are immune to firearms, knives, and explosions — only the Fantasy Sword can slay them!
+    if (this.role === 'demon' && this.level <= 2 && source !== 'sword') {
+      this.hpBarTimer = 2.8;
+      this.renderHealthBar();
+      if (this.healthBarMesh) this.healthBarMesh.visible = true;
+      return false;
+    }
     this.health = Math.max(0, this.health - amount);
     this.flinchTimer = 0.16;
     this.hpBarTimer = 2.8;
@@ -662,6 +669,7 @@ export class ZombieManager {
   private ruinFadeProgress = 0;
   private protectorSpawnTimer = 4.0;
   private hudThrottleAccum = 0;
+  private lastSwordNoticeMs = 0;
   private ruinDevHudEl: HTMLElement | null = null;
   awaitingNextLevelConfirm = false;
   private isLoadingLevel = false;
@@ -752,6 +760,33 @@ export class ZombieManager {
     }
   }
 
+  /**
+   * Completely despawns the previous level's ruins, energy tendrils, pillar colliders,
+   * enemy grenades, and all previous Demon & Protector zombies before starting Level 2..5.
+   */
+  private clearPreviousDemonStage() {
+    this.clearRuinAndStrings();
+    this.ruinPos = null;
+    this.ruinPillars = [];
+    this.ruinDiscovered = false;
+    this.ruinFading = false;
+    this.ruinFadeProgress = 0;
+    this.activeDemon = null;
+
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+      if (z.role === 'demon' || z.role === 'protector') {
+        z.destroy(this.scene);
+        this.zombies.splice(i, 1);
+      }
+    }
+
+    for (const g of this.enemyGrenades) {
+      this.scene.remove(g.mesh);
+    }
+    this.enemyGrenades = [];
+  }
+
   async confirmAndLoadNextLevel() {
     if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
     this.awaitingNextLevelConfirm = false;
@@ -762,10 +797,9 @@ export class ZombieManager {
 
     const targetLevel = this.currentDemonLevel;
     try {
-      showLoadingScreen(`Loading Level ${targetLevel} / 5`, 18, `Clearing Level ${targetLevel - 1} ruin remnants...`);
+      showLoadingScreen(`Loading Level ${targetLevel} / 5`, 18, `Despawning previous Level ${targetLevel - 1} ruins, demon & protectors...`);
       await nextAnimationFrame();
-      this.clearRuinAndStrings();
-      this.ruinFading = false;
+      this.clearPreviousDemonStage();
 
       updateLoadingProgress(48, `Scouting random Ruin site for Level ${targetLevel}...`);
       await nextAnimationFrame();
@@ -1197,8 +1231,8 @@ export class ZombieManager {
         ? 'GOD MODE • GRENADES & 4 ARMED PROTECTORS'
         : cfg.level === 4
         ? 'ARMED WITH PISTOL & RIFLE'
-        : cfg.level === 1
-        ? `PASSIVE • ${cfg.protectorCount} PROTECTORS`
+        : cfg.level <= 2
+        ? `SLAY WITH GLOWING SWORD [4] • ${cfg.protectorCount} PROTECTORS`
         : `${cfg.protectorCount} PROTECTORS`;
     this.showBanner(
       `DEMON ZOMBIE LEVEL ${cfg.level}/5 HAS SPAWNED!<br><span style="font-size:12px;color:#ffa502">${modeText}</span>`,
@@ -1248,20 +1282,43 @@ export class ZombieManager {
     return closestHit;
   }
 
+  notifyDemonSwordRequired(z: ZombieEntity) {
+    if (z.role !== 'demon' || z.level > 2 || z.isDead) return;
+    const now = performance.now();
+    if (now - this.lastSwordNoticeMs < 2600) return;
+    this.lastSwordNoticeMs = now;
+    this.showBanner(
+      `LEVEL ${z.level} DEMON IS IMMUNE TO GUNFIRE & KNIVES!<br><span style="font-size:12px;color:#74b9ff">Press [4] to equip the Glowing Fantasy Sword to slay it!</span>`,
+      2800
+    );
+  }
+
   applyExplosionDamage(pos: THREE.Vector3, radius: number, maxDamage: number) {
     for (const z of this.zombies) {
       if (z.isDead) continue;
       const dist = z.position.distanceTo(pos);
       if (dist <= radius) {
         const dmg = Math.round(maxDamage * Math.max(0.25, 1 - dist / radius));
-        const killed = z.takeDamage(dmg);
+        if (z.role === 'demon' && z.level <= 2) {
+          z.takeDamage(dmg, 'explosion');
+          this.notifyDemonSwordRequired(z);
+          continue;
+        }
+        const killed = z.takeDamage(dmg, 'explosion');
         this.checkDemonDeath(z, killed);
       }
     }
   }
 
-  applyMeleeDamage(playerPos: THREE.Vector3, lookDir: THREE.Vector3, range: number, damage: number): boolean {
+  applyMeleeDamage(
+    playerPos: THREE.Vector3,
+    lookDir: THREE.Vector3,
+    range: number,
+    damage: number,
+    isSword = false
+  ): boolean {
     let hitAny = false;
+    const src = isSword ? 'sword' : 'knife';
     for (const z of this.zombies) {
       if (z.isDead) continue;
       const toZ = z.position.clone().sub(playerPos);
@@ -1270,7 +1327,12 @@ export class ZombieManager {
         toZ.normalize();
         if (lookDir.dot(toZ) > 0.45) {
           hitAny = true;
-          const killed = z.takeDamage(damage);
+          if (z.role === 'demon' && z.level <= 2 && !isSword) {
+            z.takeDamage(damage, src);
+            this.notifyDemonSwordRequired(z);
+            continue;
+          }
+          const killed = z.takeDamage(damage, src);
           this.checkDemonDeath(z, killed);
         }
       }
