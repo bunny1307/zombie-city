@@ -6,6 +6,7 @@ export type WeaponGripPose =
   | 'none'
   | 'smg'
   | 'knife'
+  | 'sword'
   | 'shotgun'
   | 'rifle'
   | 'pistol'
@@ -66,6 +67,7 @@ export class AnimatedSoldierRig {
   private sprintBlend = 0;
   private crouchBlend = 0;
   private airTime = 0;
+  swordSlashParity = 0;
 
   async load(): Promise<boolean> {
     const loader = new GLTFLoader();
@@ -613,6 +615,65 @@ export class AnimatedSoldierRig {
         }
         break;
       }
+      case 'sword': {
+        // Heroic one-handed sword guard stance angled clearly outward to the right so silhouette shines in TPV
+        rShX = -0.42 + sWalk * 0.14 - breath * 0.04;
+        rShY = -0.16 + sWalk * 0.05;
+        rShZ = armDrop - 0.10;
+        rElY = 0.56 - sWalk * 0.08;
+        lShX = state.flashlightOn ? -1.16 + sWalk * 0.08 : -0.34 - sWalk * 0.24;
+        lShY = state.flashlightOn ? -0.04 : -0.18;
+        lShZ = -armDrop + 0.14;
+        lElY = state.flashlightOn ? -0.32 : -0.92;
+
+        if (this.sprintBlend > 0.02 && atk <= 0) {
+          const sb = this.sprintBlend;
+          rShX = rShX * (1 - sb) + (-0.22 + sWalk * 0.12) * sb;
+          rShY = rShY * (1 - sb) + (-0.26) * sb;
+          rElY = rElY * (1 - sb) + 0.44 * sb;
+        }
+
+        if (atk > 0) {
+          const reverse = this.swordSlashParity % 2 === 1;
+          const ease = (x: number) => x * x * (3 - 2 * x);
+          if (atk < 0.22) {
+            const u = ease(atk / 0.22);
+            torsoRy += (reverse ? 0.24 : -0.28) * u;
+            rShX = -0.42 + (reverse ? -0.38 : -1.02) * u;
+            rShY = -0.16 + (reverse ? -0.52 : 0.62) * u;
+            rElY = 0.56 - 0.28 * u;
+          } else if (atk < 0.62) {
+            const s = ease((atk - 0.22) / 0.40);
+            if (reverse) {
+              torsoRy += 0.24 - 0.58 * s;
+              rShX = -0.80 - 0.65 * s;
+              rShY = -0.68 + 1.18 * s;
+              rElY = 0.28 + 0.36 * s;
+            } else {
+              torsoRy += -0.28 + 0.68 * s;
+              rShX = -1.44 + 1.48 * s;
+              rShY = 0.46 - 1.24 * s;
+              rElY = 0.28 - 0.14 * s;
+            }
+          } else {
+            const r = ease((atk - 0.62) / 0.38);
+            const endTorso = reverse ? -0.34 : 0.40;
+            const endRShX = reverse ? -1.45 : 0.04;
+            const endRShY = reverse ? 0.50 : -0.78;
+            const endRElY = reverse ? 0.64 : 0.14;
+            torsoRy += endTorso * (1 - r);
+            rShX = endRShX * (1 - r) + -0.42 * r;
+            rShY = endRShY * (1 - r) + -0.16 * r;
+            rElY = endRElY * (1 - r) + 0.56 * r;
+          }
+          if (!state.flashlightOn) {
+            const bal = Math.sin(atk * Math.PI);
+            lShX = -0.34 + bal * 0.28;
+            lElY = -0.92 + bal * 0.36;
+          }
+        }
+        break;
+      }
       case 'grenade': {
         rShX = -0.78;
         rShY = 0.08;
@@ -741,7 +802,19 @@ export class AnimatedSoldierRig {
         0
       )
     );
-    if (isGun && state.aimTarget && !state.isReloading) {
+    if (state.grip === 'sword') {
+      const reverse = this.swordSlashParity % 2 === 1;
+      const swingPitch = atk > 0 ? Math.sin(atk * Math.PI) * (reverse ? -0.45 : 0.65) : 0;
+      const swingRoll = atk > 0 ? Math.sin(atk * Math.PI) * (reverse ? 0.52 : -0.62) : 0;
+      const sprintPitch = atk <= 0 ? 0.35 * this.sprintBlend : 0;
+      this.rightHandMount.quaternion.setFromEuler(
+        new THREE.Euler(
+          Math.PI / 2 - 0.46 + swingPitch + sprintPitch,
+          Math.PI / 2 - 0.22,
+          -0.46 + swingRoll
+        )
+      );
+    } else if (isGun && state.aimTarget && !state.isReloading) {
       // Ensure right elbow world matrix is computed with latest bone rotations
       this.rightElbow.updateWorldMatrix(true, false);
 

@@ -113,6 +113,7 @@ export class PlayerController {
   private tpvMuzzleFlash: THREE.Mesh;
   private muzzleFlashTimer = 0;
   private equippedSyncId = '';
+  private swordComboStep = 0;
 
   // Active FX & Projectiles
   private tracers: TracerEffect[] = [];
@@ -249,7 +250,11 @@ export class PlayerController {
 
     if (fpvMesh) {
       this.fpvItemMount.add(fpvMesh);
-      if (item.grip === 'knife') {
+      if (item.grip === 'sword') {
+        // Seat the leather grip squarely in the FPV glove and angle the glowing blade upward-forward
+        fpvMesh.position.set(0.0, 0.0, -0.02);
+        fpvMesh.rotation.set(0.66, 0.22, -0.44);
+      } else if (item.grip === 'knife') {
         fpvMesh.rotation.set(-0.35, -0.18, 0.28);
       } else if (item.grip === 'grenade' || item.grip === 'food') {
         fpvMesh.position.set(0.0, 0.03, -0.06);
@@ -475,12 +480,17 @@ export class PlayerController {
         tpl.grip === 'shotgun' ? 'shotgun' : tpl.grip === 'rifle' ? 'rifle' : tpl.grip === 'pistol' ? 'pistol' : 'smg'
       );
     } else if (item.kind === 'melee') {
-      this.fireCooldown = 0.42;
-      this.actionDuration = 0.36;
-      this.actionTimer = 0.36;
-      this.inventory.energy = Math.max(0, this.inventory.energy - 0.3);
+      const isSword = tpl.id === 'fantasy_sword';
+      this.fireCooldown = isSword ? 0.48 : 0.42;
+      this.actionDuration = isSword ? 0.44 : 0.36;
+      this.actionTimer = this.actionDuration;
+      if (isSword) {
+        this.swordComboStep = (this.swordComboStep + 1) % 2;
+        this.soldierRig.swordSlashParity = this.swordComboStep;
+      }
+      this.inventory.energy = Math.max(0, this.inventory.energy - (isSword ? 0.45 : 0.3));
       this.performMeleeStrike();
-      this.playProceduralTone('knife');
+      this.playProceduralTone(isSword ? 'sword' : 'knife');
     } else if (item.kind === 'grenade') {
       if (this.pendingGrenadeThrow) return;
       this.fireCooldown = 0.65;
@@ -574,10 +584,14 @@ export class PlayerController {
 
       if (zHit && (!hit || zHit.distance <= hit.distance)) {
         this.spawnTracer(muzzleOrigin, zHit.point);
-        this.spawnImpactSpark(zHit.point, 0xd63031);
+        const blockedByDemonArmor = zHit.zombie.role === 'demon' && zHit.zombie.level <= 2;
+        this.spawnImpactSpark(zHit.point, blockedByDemonArmor ? 0x74b9ff : 0xd63031);
         const baseDmg = this.inventory?.activeTemplate?.damage ?? 28;
         const dmg = zHit.isHeadshot ? Math.round(baseDmg * 1.6) : baseDmg;
-        const killed = zHit.zombie.takeDamage(dmg);
+        const killed = zHit.zombie.takeDamage(dmg, 'gun');
+        if (blockedByDemonArmor) {
+          this.zombieManager?.notifyDemonSwordRequired(zHit.zombie);
+        }
         this.zombieManager?.checkDemonDeath(zHit.zombie, killed);
       } else {
         const hitPoint = hit && hit.distance <= shotDist + 0.2 ? hit.point : targetPt;
@@ -595,13 +609,16 @@ export class PlayerController {
   }
 
   private performMeleeStrike() {
+    const tpl = this.inventory?.activeTemplate;
+    const isSword = tpl?.id === 'fantasy_sword';
+    const range = isSword ? 3.3 : 2.5;
     const dir = this.getLookDirection();
     const origin = this.position.clone().add(new THREE.Vector3(0, this.isCrouching ? 1.0 : 1.4, 0));
-    const hitZombie = this.zombieManager?.applyMeleeDamage(origin, dir, 2.5, this.inventory?.activeTemplate?.damage ?? 35);
+    const hitZombie = this.zombieManager?.applyMeleeDamage(origin, dir, range, tpl?.damage ?? 35, isSword);
     if (hitZombie) {
-      this.spawnImpactSpark(origin.clone().addScaledVector(dir, 1.4), 0xd63031);
+      this.spawnImpactSpark(origin.clone().addScaledVector(dir, isSword ? 1.8 : 1.4), isSword ? 0x74b9ff : 0xd63031);
     }
-    const hit = this.collision.raycastWorld(origin, dir, 2.2);
+    const hit = this.collision.raycastWorld(origin, dir, isSword ? 2.7 : 2.2);
     if (hit) {
       this.spawnImpactSpark(hit.point, 0xdfe6e9);
     }
@@ -941,7 +958,7 @@ export class PlayerController {
   /**
    * Realistic percussive acoustic synthesis for real-world gunfire transients, blasts, knife slashes & foley.
    */
-  playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud') {
+  playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'sword' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud') {
     const ctx = this.ensureAudioContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -1000,6 +1017,9 @@ export class PlayerController {
       triggerPunch(92, 22, 0.42, 0.55);
       triggerNoiseBurst(0, 0.85, 'lowpass', 1400, 120, 0.48, 0.6);
       triggerNoiseBurst(0.04, 0.65, 'bandpass', 520, 160, 0.26, 0.7);
+    } else if (kind === 'sword') {
+      triggerNoiseBurst(0.02, 0.22, 'bandpass', 2400, 420, 0.14, 1.8);
+      triggerPunch(520, 290, 0.16, 0.05);
     } else if (kind === 'knife' || kind === 'throw') {
       triggerNoiseBurst(0, 0.11, 'bandpass', 1800, 520, 0.09, 1.5);
     } else if (kind === 'reload') {
@@ -1377,6 +1397,24 @@ export class PlayerController {
     let ry = 0.08;
     let rz = 0.02;
 
+    if (grip === 'sword') {
+      // Heroic fantasy sword idle guard stance + gentle float & sprint carry
+      const tNow = performance.now() * 0.0022;
+      px = 0.28;
+      py = -0.27 + Math.sin(tNow) * 0.004;
+      pz = -0.35;
+      rx = 0.04 + Math.cos(tNow * 0.8) * 0.012;
+      ry = 0.08;
+      rz = 0.02;
+      if (isSprinting && actionProgress <= 0) {
+        px += 0.05;
+        py -= 0.05;
+        rx -= 0.18;
+        ry -= 0.26;
+        rz -= 0.22;
+      }
+    }
+
     if (this.isAiming && (grip === 'smg' || grip === 'shotgun' || grip === 'rifle' || grip === 'pistol')) {
       px = 0.02;
       py = -0.145;
@@ -1405,7 +1443,53 @@ export class PlayerController {
         py -= 0.02 * (1 - k);
       }
     } else if (actionProgress > 0) {
-      if (grip === 'knife') {
+      if (grip === 'sword') {
+        const reverse = this.swordComboStep % 2 === 1;
+        const ease = (x: number) => x * x * (3 - 2 * x);
+        if (actionProgress < 0.20) {
+          // Wind-up coil
+          const u = ease(actionProgress / 0.20);
+          px += (reverse ? -0.32 : 0.09) * u;
+          py += (reverse ? -0.06 : 0.10) * u;
+          pz += 0.05 * u;
+          rx += 0.28 * u;
+          ry += (reverse ? 0.55 : -0.45) * u;
+          rz += (reverse ? 0.45 : -0.36) * u;
+        } else if (actionProgress < 0.58) {
+          // Explosive diagonal cleave across center view
+          const s = ease((actionProgress - 0.20) / 0.38);
+          if (reverse) {
+            px += -0.32 + 0.46 * s;
+            py += -0.06 + 0.18 * s;
+            pz += 0.05 - 0.22 * s;
+            rx += 0.28 - 0.96 * s;
+            ry += 0.55 - 1.55 * s;
+            rz += 0.45 - 1.35 * s;
+          } else {
+            px += 0.09 - 0.54 * s;
+            py += 0.10 - 0.22 * s;
+            pz += 0.05 - 0.24 * s;
+            rx += 0.28 - 1.05 * s;
+            ry += -0.45 + 1.65 * s;
+            rz += -0.36 + 1.42 * s;
+          }
+        } else {
+          // Smooth follow-through return to ready guard
+          const r = ease((actionProgress - 0.58) / 0.42);
+          const endPx = reverse ? 0.14 : -0.45;
+          const endPy = reverse ? 0.12 : -0.12;
+          const endPz = reverse ? -0.17 : -0.19;
+          const endRx = reverse ? -0.68 : -0.77;
+          const endRy = reverse ? -1.00 : 1.20;
+          const endRz = reverse ? -0.90 : 1.06;
+          px += endPx * (1 - r);
+          py += endPy * (1 - r);
+          pz += endPz * (1 - r);
+          rx += endRx * (1 - r);
+          ry += endRy * (1 - r);
+          rz += endRz * (1 - r);
+        }
+      } else if (grip === 'knife') {
         const arc = Math.sin(actionProgress * Math.PI);
         px -= arc * 0.24;
         py += arc * 0.06;
