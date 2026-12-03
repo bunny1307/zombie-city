@@ -45,6 +45,7 @@ const DEFAULT_SETTINGS: ControlSensitivitySettings = {
 export class ControlsSettingsManager {
   settings: ControlSensitivitySettings;
   isSettingsOpen = false;
+  onSettingsClosed?: () => void;
 
   // Virtual touch joystick output (-1..+1) & sprint threshold
   moveX = 0;
@@ -56,8 +57,6 @@ export class ControlsSettingsManager {
   private isTouchCapable: boolean;
 
   private panelEl: HTMLElement | null = null;
-  private toggleBtn: HTMLElement | null = null;
-  private muteHudBtn: HTMLElement | null = null;
   private syncPanelUiFn: (() => void) | null = null;
   private touchLayer: HTMLElement | null = null;
   private joystickKnob: HTMLElement | null = null;
@@ -97,13 +96,6 @@ export class ControlsSettingsManager {
   private notifyAudioChanged() {
     const vol = this.getEffectiveMasterVolume();
     this.hooks.onAudioChange?.(vol);
-    if (this.muteHudBtn) {
-      this.muteHudBtn.innerText = this.settings.isMuted ? '🔇 Muted [M]' : `🔊 ${Math.round(this.settings.soundVolume)}% [M]`;
-      this.muteHudBtn.style.borderColor = this.settings.isMuted
-        ? 'rgba(255,71,87,0.75)'
-        : 'rgba(46,213,115,0.55)';
-      this.muteHudBtn.style.color = this.settings.isMuted ? '#ff6b81' : '#dff5e6';
-    }
   }
 
   private applyBrightness() {
@@ -154,115 +146,36 @@ export class ControlsSettingsManager {
   }
 
   toggleSettingsPanel(force?: boolean) {
-    this.isSettingsOpen = force !== undefined ? force : !this.isSettingsOpen;
+    const next = force !== undefined ? force : !this.isSettingsOpen;
+    this.isSettingsOpen = next;
     if (this.panelEl) {
       this.panelEl.style.display = this.isSettingsOpen ? 'flex' : 'none';
     }
     if (this.isSettingsOpen && document.pointerLockElement === this.canvas) {
       document.exitPointerLock();
     }
+    if (!this.isSettingsOpen) {
+      this.onSettingsClosed?.();
+    }
   }
 
   private buildSettingsUI() {
-    const overlay = document.getElementById('ui-overlay');
-    if (!overlay) return;
-
-    const btn = document.createElement('button');
-    btn.id = 'controls-settings-btn';
-    btn.type = 'button';
-    btn.innerText = '⚙ Settings [O]';
-    btn.style.cssText =
-      'position:absolute;top:148px;right:16px;pointer-events:auto;cursor:pointer;background:rgba(12,16,24,0.9);border:1px solid rgba(112,161,255,0.55);color:#dfe6ef;font-size:11px;font-weight:700;padding:5px 11px;border-radius:7px;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
-    btn.addEventListener('mousedown', (e) => e.stopPropagation());
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      btn.blur();
-      this.toggleSettingsPanel();
-    });
-    overlay.appendChild(btn);
-    this.toggleBtn = btn;
-
-    const muteBtn = document.createElement('button');
-    muteBtn.id = 'sound-mute-btn';
-    muteBtn.type = 'button';
-    muteBtn.style.cssText =
-      'position:absolute;top:148px;right:118px;pointer-events:auto;cursor:pointer;background:rgba(12,16,24,0.9);border:1px solid rgba(46,213,115,0.55);color:#dff5e6;font-size:11px;font-weight:700;padding:5px 10px;border-radius:7px;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
-    muteBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-    muteBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      muteBtn.blur();
-      this.toggleMute();
-    });
-    overlay.appendChild(muteBtn);
-    this.muteHudBtn = muteBtn;
-
-    const panel = document.createElement('div');
-    panel.id = 'controls-settings-panel';
-    panel.style.cssText =
-      'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:336px;max-width:92vw;background:rgba(10,14,22,0.98);border:1px solid rgba(112,161,255,0.65);border-radius:12px;padding:16px 18px;color:#e4e9f0;font-size:12px;display:none;flex-direction:column;gap:10px;pointer-events:auto;box-shadow:0 12px 36px rgba(0,0,0,0.85);z-index:2500;';
-    panel.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(120,145,175,0.3);padding-bottom:8px;">
-        <span style="font-weight:700;font-size:14px;color:#70a1ff;">Game Settings &amp; Controls</span>
-        <button id="ctrl-close-btn" type="button" style="cursor:pointer;background:#2f3542;border:none;color:#fff;padding:3px 9px;border-radius:5px;font-weight:700;">✕</button>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0;">
-        <span>Game Audio</span>
-        <button id="inp-mute-toggle" type="button" style="cursor:pointer;background:#1e2736;border:1px solid rgba(112,161,255,0.5);color:#fff;padding:4px 10px;border-radius:6px;font-weight:700;">🔊 Unmuted</button>
-      </div>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>Sound Volume</span><span id="val-sound-vol"></span></div>
-        <input id="inp-sound-vol" type="range" min="0" max="100" step="1" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>Night Brightness (-20%..+20%)</span><span id="val-brightness"></span></div>
-        <input id="inp-brightness" type="range" min="0" max="100" step="2" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>Mouse Rotation Sensitivity</span><span id="val-mouse-sens"></span></div>
-        <input id="inp-mouse-sens" type="range" min="0.2" max="3.0" step="0.05" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>Touch Rotation Sensitivity</span><span id="val-touch-sens"></span></div>
-        <input id="inp-touch-sens" type="range" min="0.2" max="3.0" step="0.05" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>ADS (Aim) Multiplier</span><span id="val-ads-mult"></span></div>
-        <input id="inp-ads-mult" type="range" min="0.2" max="1.2" step="0.05" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;justify-content:space-between;"><span>Arrow-Key Turn Speed</span><span id="val-key-turn"></span></div>
-        <input id="inp-key-turn" type="range" min="0.5" max="2.5" step="0.1" />
-      </label>
-      <label style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-        <span>Invert Vertical Look (Y-Axis)</span>
-        <input id="inp-invert-y" type="checkbox" />
-      </label>
-      <label style="display:flex;justify-content:space-between;align-items:center;">
-        <span>On-Screen Touch Controls</span>
-        <select id="inp-touch-mode" style="background:#1e2533;color:#fff;border:1px solid #485468;border-radius:5px;padding:3px 7px;">
-          <option value="auto">Auto</option>
-          <option value="on">Always On</option>
-          <option value="off">Off</option>
-        </select>
-      </label>
-      <div style="display:flex;justify-content:space-between;gap:8px;padding-top:4px;">
-        <button id="ctrl-reset-btn" type="button" style="flex:1;cursor:pointer;background:#2f3542;border:1px solid #57606f;color:#dfe6ef;padding:6px;border-radius:6px;font-weight:600;">Reset Defaults</button>
-        <button id="ctrl-done-btn" type="button" style="flex:1;cursor:pointer;background:#1e90ff;border:none;color:#fff;padding:6px;border-radius:6px;font-weight:700;">Apply &amp; Close</button>
-      </div>
-    `;
+    const panel = document.getElementById('retro-settings-overlay');
+    if (!panel) return;
     panel.addEventListener('mousedown', (e) => e.stopPropagation());
-    overlay.appendChild(panel);
     this.panelEl = panel;
 
-    const mutePanelBtn = document.getElementById('inp-mute-toggle') as HTMLButtonElement;
-    const volInp = document.getElementById('inp-sound-vol') as HTMLInputElement;
-    const brightInp = document.getElementById('inp-brightness') as HTMLInputElement;
-    const mouseInp = document.getElementById('inp-mouse-sens') as HTMLInputElement;
-    const touchInp = document.getElementById('inp-touch-sens') as HTMLInputElement;
-    const adsInp = document.getElementById('inp-ads-mult') as HTMLInputElement;
-    const keyInp = document.getElementById('inp-key-turn') as HTMLInputElement;
-    const invInp = document.getElementById('inp-invert-y') as HTMLInputElement;
-    const modeSel = document.getElementById('inp-touch-mode') as HTMLSelectElement;
+    const mutePanelBtn = document.getElementById('audioToggleBtn') as HTMLButtonElement;
+    const audioIcon = document.getElementById('audioIcon') as HTMLElement;
+    const audioText = document.getElementById('audioText') as HTMLElement;
+    const volInp = document.getElementById('soundVolume') as HTMLInputElement;
+    const brightInp = document.getElementById('nightBrightness') as HTMLInputElement;
+    const mouseInp = document.getElementById('mouseSens') as HTMLInputElement;
+    const touchInp = document.getElementById('touchSens') as HTMLInputElement;
+    const adsInp = document.getElementById('adsMultiplier') as HTMLInputElement;
+    const keyInp = document.getElementById('arrowSpeed') as HTMLInputElement;
+    const invInp = document.getElementById('invertY') as HTMLInputElement;
+    const modeSel = document.getElementById('touchControls') as HTMLSelectElement;
 
     const syncUi = () => {
       volInp.value = String(this.settings.soundVolume);
@@ -278,65 +191,66 @@ export class ControlsSettingsManager {
         const el = document.getElementById(id);
         if (el) el.innerText = txt;
       };
-      mutePanelBtn.innerText = this.settings.isMuted ? '🔇 Muted (Click to Unmute)' : '🔊 Unmuted (Click to Mute)';
-      mutePanelBtn.style.borderColor = this.settings.isMuted ? '#ff4757' : '#2ed573';
-      setTxt('val-sound-vol', `${Math.round(this.settings.soundVolume)}%`);
+      mutePanelBtn?.classList.toggle('muted', this.settings.isMuted);
+      if (audioIcon) audioIcon.textContent = this.settings.isMuted ? '[MUTE]' : '[VOL]';
+      if (audioText) audioText.textContent = this.settings.isMuted ? 'Muted (Click to Unmute)' : 'Unmuted (Click to Mute)';
+      setTxt('soundVolumeVal', `${Math.round(this.settings.soundVolume)}%`);
       const deltaPct = Math.round((this.settings.brightnessPct - 50) * 0.4);
-      setTxt('val-brightness', `${Math.round(this.settings.brightnessPct)}% (${deltaPct >= 0 ? '+' : ''}${deltaPct}%)`);
-      setTxt('val-mouse-sens', `${this.settings.mouseSensitivity.toFixed(2)}x`);
-      setTxt('val-touch-sens', `${this.settings.touchSensitivity.toFixed(2)}x`);
-      setTxt('val-ads-mult', `${this.settings.adsMultiplier.toFixed(2)}x`);
-      setTxt('val-key-turn', `${this.settings.keyboardTurnSpeed.toFixed(1)}x`);
+      setTxt('nightBrightnessVal', `${Math.round(this.settings.brightnessPct)}% (${deltaPct >= 0 ? '+' : ''}${deltaPct}%)`);
+      setTxt('mouseSensVal', `${this.settings.mouseSensitivity.toFixed(2)}x`);
+      setTxt('touchSensVal', `${this.settings.touchSensitivity.toFixed(2)}x`);
+      setTxt('adsMultiplierVal', `${this.settings.adsMultiplier.toFixed(2)}x`);
+      setTxt('arrowSpeedVal', `${this.settings.keyboardTurnSpeed.toFixed(1)}x`);
     };
     this.syncPanelUiFn = syncUi;
     syncUi();
 
-    mutePanelBtn.addEventListener('click', () => this.toggleMute());
-    volInp.addEventListener('input', () => {
+    mutePanelBtn?.addEventListener('click', () => this.toggleMute());
+    volInp?.addEventListener('input', () => {
       this.settings.soundVolume = Number(volInp.value);
       if (this.settings.soundVolume > 0 && this.settings.isMuted) this.settings.isMuted = false;
       this.saveSettings();
       this.notifyAudioChanged();
       syncUi();
     });
-    brightInp.addEventListener('input', () => {
+    brightInp?.addEventListener('input', () => {
       this.settings.brightnessPct = Number(brightInp.value);
       this.saveSettings();
       this.applyBrightness();
       syncUi();
     });
 
-    mouseInp.addEventListener('input', () => {
+    mouseInp?.addEventListener('input', () => {
       this.settings.mouseSensitivity = Number(mouseInp.value);
       this.saveSettings();
       syncUi();
     });
-    touchInp.addEventListener('input', () => {
+    touchInp?.addEventListener('input', () => {
       this.settings.touchSensitivity = Number(touchInp.value);
       this.saveSettings();
       syncUi();
     });
-    adsInp.addEventListener('input', () => {
+    adsInp?.addEventListener('input', () => {
       this.settings.adsMultiplier = Number(adsInp.value);
       this.saveSettings();
       syncUi();
     });
-    keyInp.addEventListener('input', () => {
+    keyInp?.addEventListener('input', () => {
       this.settings.keyboardTurnSpeed = Number(keyInp.value);
       this.saveSettings();
       syncUi();
     });
-    invInp.addEventListener('change', () => {
+    invInp?.addEventListener('change', () => {
       this.settings.invertY = invInp.checked;
       this.saveSettings();
     });
-    modeSel.addEventListener('change', () => {
+    modeSel?.addEventListener('change', () => {
       this.settings.touchControlsMode = modeSel.value as ControlSensitivitySettings['touchControlsMode'];
       this.saveSettings();
       this.applyTouchVisibility();
     });
 
-    document.getElementById('ctrl-reset-btn')?.addEventListener('click', () => {
+    document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
       this.settings = { ...DEFAULT_SETTINGS };
       this.saveSettings();
       this.applyTouchVisibility();
@@ -344,8 +258,8 @@ export class ControlsSettingsManager {
       this.notifyAudioChanged();
       syncUi();
     });
-    document.getElementById('ctrl-close-btn')?.addEventListener('click', () => this.toggleSettingsPanel(false));
-    document.getElementById('ctrl-done-btn')?.addEventListener('click', () => this.toggleSettingsPanel(false));
+    document.getElementById('btn-settings-close')?.addEventListener('click', () => this.toggleSettingsPanel(false));
+    document.getElementById('btn-settings-apply')?.addEventListener('click', () => this.toggleSettingsPanel(false));
   }
 
   private buildTouchUI() {
@@ -531,8 +445,5 @@ export class ControlsSettingsManager {
       this.settings.touchControlsMode === 'on' ||
       (this.settings.touchControlsMode === 'auto' && this.isTouchCapable);
     this.touchLayer.style.display = show ? 'block' : 'none';
-    if (this.toggleBtn) {
-      this.toggleBtn.style.opacity = '1';
-    }
   }
 }

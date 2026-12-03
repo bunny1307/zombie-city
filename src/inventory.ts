@@ -97,7 +97,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'Thompson M1_33',
     worldLength: 0.86,
-    handScale: 1.09,
+    handScale: 0.86,
     fpvScale: 0.92
   },
   kabar_knife: {
@@ -150,7 +150,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'PPSH 41_23',
     worldLength: 0.84,
-    handScale: 1.06,
+    handScale: 0.84,
     fpvScale: 0.90
   },
   pump_shotgun: {
@@ -171,7 +171,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_shotgun',
     worldLength: 1.02,
-    handScale: 1.22,
+    handScale: 0.96,
     fpvScale: 0.96
   },
   assault_rifle: {
@@ -192,7 +192,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_assault_rifle',
     worldLength: 0.92,
-    handScale: 1.17,
+    handScale: 0.90,
     fpvScale: 0.95
   },
   stg44_rifle: {
@@ -213,7 +213,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'STG 44_28',
     worldLength: 0.92,
-    handScale: 1.14,
+    handScale: 0.88,
     fpvScale: 0.94
   },
   m1_garand: {
@@ -234,7 +234,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'M1 Garand_8',
     worldLength: 1.06,
-    handScale: 1.22,
+    handScale: 0.94,
     fpvScale: 0.95
   },
   pistol_9mm: {
@@ -255,7 +255,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'registry',
     modelKey: 'weapon_pistol_9mm',
     worldLength: 0.25,
-    handScale: 0.35,
+    handScale: 0.27,
     fpvScale: 0.30
   },
   m1911_pistol: {
@@ -276,7 +276,7 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     modelType: 'classic_pack',
     modelKey: 'M1911_13',
     worldLength: 0.25,
-    handScale: 0.35,
+    handScale: 0.27,
     fpvScale: 0.30
   },
   nr40_knife: {
@@ -903,13 +903,30 @@ export class InventorySystem {
     }
 
     if (this.health <= 0) {
-      // Character died -> respawn with 100% WEAPONS & INVENTORY INTACT
-      this.health = 100;
-      this.energy = Math.max(70, this.energy);
-      this.stamina = Math.max(60, this.stamina);
+      this.health = 0;
       if (this.onDeathCallback) this.onDeathCallback();
     }
     this.updateVitalBarsDom();
+  }
+
+  /** Restores health/stamina/energy when replaying a level after death or level complete. */
+  restoreVitalsForReplay() {
+    this.health = 100;
+    this.stamina = 100;
+    this.energy = 100;
+    this.updateVitalBarsDom();
+  }
+
+  /** Resets vitals and starting 10-slot inventory cleanly for a fresh New Game from Level 1. */
+  resetForNewGame() {
+    this.restoreVitalsForReplay();
+    this.slots = new Array(10).fill(null);
+    this.slots[0] = this.createItemFromTemplate('thompson_smg', 1);
+    this.slots[1] = this.createItemFromTemplate('kabar_knife', 1);
+    this.slots[2] = this.createItemFromTemplate('ammo_45_acp', 60);
+    this.slots[3] = this.createItemFromTemplate('fantasy_sword', 1);
+    this.selectSlot(0);
+    this.refreshHud();
   }
 
   /**
@@ -1219,6 +1236,44 @@ export class InventorySystem {
         const box = new THREE.Box3().setFromObject(obj);
         obj.position.sub(box.getCenter(new THREE.Vector3()));
         root.add(obj);
+      } else if (tpl.id === 'pistol_9mm') {
+        // Strip Sketchfab pedestal plane & detached spare clip, and level +28.6deg pitch so barrel aligns -Z horizontally
+        const toRemove: THREE.Object3D[] = [];
+        obj.traverse((c) => {
+          const n = c.name.toLowerCase();
+          if (n.includes('plane') || n.includes('clip')) {
+            toRemove.push(c);
+          }
+        });
+        for (const r of toRemove) r.parent?.remove(r);
+
+        const levelGroup = new THREE.Group();
+        levelGroup.add(obj);
+        levelGroup.rotation.x = 0.4984;
+        levelGroup.updateMatrixWorld(true);
+
+        const box = new THREE.Box3().setFromObject(levelGroup);
+        const size = box.getSize(new THREE.Vector3());
+        levelGroup.position.sub(box.getCenter(new THREE.Vector3()));
+
+        const alignWrap = new THREE.Group();
+        alignWrap.add(levelGroup);
+        if (size.x > size.z) {
+          alignWrap.rotation.y = Math.PI / 2;
+        }
+        alignWrap.updateMatrixWorld(true);
+        const ab = new THREE.Box3().setFromObject(alignWrap);
+        const zSpan = Math.max(0.01, ab.max.z - ab.min.z);
+        const frontY = this.measureSliceHeight(alignWrap, ab.min.z, ab.min.z + zSpan * 0.22);
+        const backY = this.measureSliceHeight(alignWrap, ab.max.z - zSpan * 0.22, ab.max.z);
+        if (frontY > backY * 1.15) {
+          alignWrap.rotation.y += Math.PI;
+        }
+        alignWrap.updateMatrixWorld(true);
+        const fb = new THREE.Box3().setFromObject(alignWrap);
+        alignWrap.position.sub(fb.getCenter(new THREE.Vector3()));
+        alignWrap.position.z -= (fb.max.z - fb.min.z) * 0.22;
+        root.add(alignWrap);
       } else {
         // Center and orient standalone GLB guns so thin muzzle points toward -Z
         const box = new THREE.Box3().setFromObject(obj);

@@ -219,7 +219,7 @@ async function initPlayerStudio() {
     }
     let mesh: THREE.Object3D | null = null;
     if (id === 'prop_torch') {
-      currentGrip = 'pistol';
+      currentGrip = 'none';
       const tRes = await modelLoader.loadById('prop_torch');
       if (tRes) {
         const b = new THREE.Box3().setFromObject(tRes.object);
@@ -238,7 +238,7 @@ async function initPlayerStudio() {
     if (mesh) {
       handAxes.visible = chkAxes.checked;
       mesh.add(handAxes);
-      soldier.attachRightHandItem(mesh);
+      soldier.attachRightHandItem(mesh, id);
       // Sample preset mount transform cleanly after one studio tick if not overridden
       if (!overrideActive) {
         soldier.setHandMountOverride(null, null, null);

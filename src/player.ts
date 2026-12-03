@@ -6,6 +6,7 @@ import { ReloadSystem, ReloadStateSnapshot } from './reloadSystem.ts';
 import { ControlsSettingsManager } from './controlsSettings.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import type { ZombieManager } from './zombieManager.ts';
+import { gameSoundBank, SoundEffectKey } from './soundBank.ts';
 
 interface TracerEffect {
   mesh: THREE.Mesh;
@@ -75,6 +76,10 @@ export class PlayerController {
   // Controls input
   keys: { [key: string]: boolean } = {};
   isPointerLocked = false;
+  isInputBlocked = true;
+  isDead = false;
+  private deathAnimTime = 0;
+  onPlayerDied?: () => void;
   private isLeftMouseDown = false;
   private fireCooldown = 0;
   private actionTimer = 0;
@@ -88,7 +93,7 @@ export class PlayerController {
     remainingSec: 0,
     durationSec: 0
   };
-  private controlsSettings!: ControlsSettingsManager;
+  controlsSettings!: ControlsSettingsManager;
   private pendingGrenadeThrow = false;
   private grenadeThrownInSwing = false;
 
@@ -220,12 +225,33 @@ export class PlayerController {
       this.syncEquippedWeapon();
     });
     this.inventory.onPlayerDeath(() => {
-      // Respawn cleanly on Ground Plaza with all weapons preserved in 10-slot inventory!
-      this.teleport(TOWER_ALPHA_POS.x - 2.5, 0.25, TOWER_ALPHA_POS.z + 16.5, 0);
+      this.isDead = true;
+      this.isInputBlocked = true;
+      this.isFirstPerson = false;
       this.isCrouching = false;
+      this.isLeftMouseDown = false;
+      this.isAiming = false;
+      this.keys = {};
+      this.deathAnimTime = 0;
       this.reloadSystem?.cancelReload();
+      if (document.pointerLockElement === this.domElement) {
+        document.exitPointerLock();
+      }
+      this.onPlayerDied?.();
     });
     this.syncEquippedWeapon();
+  }
+
+  /** Revives the player cleanly at Tower Alpha spawn after clicking Replay or New Game. */
+  reviveAtSpawn() {
+    this.isDead = false;
+    this.deathAnimTime = 0;
+    this.isCrouching = false;
+    this.isLeftMouseDown = false;
+    this.isAiming = false;
+    this.keys = {};
+    this.reloadSystem?.cancelReload();
+    this.teleport(TOWER_ALPHA_POS.x - 2.5, 0.25, TOWER_ALPHA_POS.z + 16.5, 0);
   }
 
   async syncEquippedWeapon() {
@@ -283,7 +309,7 @@ export class PlayerController {
       }
     }
     if (tpvMesh) {
-      this.soldierRig.attachRightHandItem(tpvMesh);
+      this.soldierRig.attachRightHandItem(tpvMesh, item.templateId);
     }
   }
 
@@ -362,6 +388,7 @@ export class PlayerController {
 
   private setupEventListeners() {
     window.addEventListener('keydown', (e) => {
+      if (this.isInputBlocked || this.isDead || this.controlsSettings?.isSettingsOpen) return;
       this.keys[e.code] = true;
 
       // Keys 1..9 & 0 strictly select inventory hotbar slots (NEVER teleport!)
@@ -436,7 +463,7 @@ export class PlayerController {
 
     let isDraggingLook = false;
     this.domElement.addEventListener('mousedown', (e) => {
-      if (this.controlsSettings?.isSettingsOpen) return;
+      if (this.isInputBlocked || this.isDead || this.controlsSettings?.isSettingsOpen) return;
       if (e.button === 0) {
         this.isLeftMouseDown = true;
         if (!this.isPointerLocked) {
@@ -470,7 +497,7 @@ export class PlayerController {
     });
 
     document.addEventListener('mousemove', (e) => {
-      if ((!this.isPointerLocked && !isDraggingLook) || this.controlsSettings?.isSettingsOpen) return;
+      if ((!this.isPointerLocked && !isDraggingLook) || this.isInputBlocked || this.isDead || this.controlsSettings?.isSettingsOpen) return;
       const sensitivity = this.controlsSettings.getEffectiveMouseSensitivity(this.isAiming);
       // Clamp pointer-lock delta spikes on focus regain so the camera never snaps violently
       const dx = Math.max(-120, Math.min(120, e.movementX));
@@ -1027,10 +1054,24 @@ export class PlayerController {
           data[i] = Math.random() * 2 - 1;
         }
       }
+      gameSoundBank.preload(this.audioCtx);
       return this.audioCtx;
     } catch {
       return null;
     }
+  }
+
+  /** Plays a spatialized zombie/combat MP3 clip from `/sounds/` scaled by distance. */
+  playSpatialSound(key: SoundEffectKey, distMeters = 0, baseGain = 0.65, minIntervalMs = 400) {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    const falloff = distMeters <= 3 ? 1 : Math.max(0, 1 - (distMeters - 3) / 26);
+    if (falloff <= 0.04) return;
+    gameSoundBank.play(ctx, this.masterGain ?? ctx.destination, key, {
+      gain: baseGain * falloff,
+      rate: 0.94 + Math.random() * 0.12,
+      minIntervalMs
+    });
   }
 
   /**
@@ -1039,6 +1080,21 @@ export class PlayerController {
   playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'sword' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud') {
     const ctx = this.ensureAudioContext();
     if (!ctx || !this.noiseBuffer) return;
+    const dest = this.masterGain ?? ctx.destination;
+    if (kind === 'smg' || kind === 'shotgun' || kind === 'rifle' || kind === 'pistol') {
+      const rate = kind === 'shotgun' ? 0.78 : kind === 'rifle' ? 0.96 : kind === 'pistol' ? 1.15 : 1.04;
+      const gain = kind === 'shotgun' ? 0.72 : kind === 'rifle' ? 0.62 : kind === 'pistol' ? 0.50 : 0.54;
+      if (gameSoundBank.play(ctx, dest, 'gun_shoot', { gain, rate: rate * (0.97 + Math.random() * 0.06), maxDurationSec: 0.55 })) {
+        return;
+      }
+    } else if (kind === 'sword' || kind === 'knife') {
+      if (gameSoundBank.play(ctx, dest, 'sword_slash', {
+        gain: kind === 'sword' ? 0.68 : 0.45,
+        rate: kind === 'sword' ? (0.95 + Math.random() * 0.10) : 1.28
+      })) {
+        return;
+      }
+    }
     const now = ctx.currentTime;
 
     const triggerNoiseBurst = (startOffset: number, dur: number, filterType: BiquadFilterType, freqStart: number, freqEnd: number, gainPeak: number, q = 0.8) => {
@@ -1213,6 +1269,44 @@ export class PlayerController {
   }
 
   update(delta: number) {
+    if (this.isDead) {
+      this.deathAnimTime = Math.min(1, this.deathAnimTime + delta * 1.45);
+      this.isFirstPerson = false;
+      this.avatarGroup.position.copy(this.position);
+      this.avatarGroup.rotation.y = this.yaw + Math.PI;
+      this.avatarGroup.visible = true;
+      this.fpvHandGroup.visible = false;
+      this.fpvLeftPivot.visible = false;
+      this.flashlight.intensity = 0;
+      this.soldierRig.animateStudioPreview(0, 'gun:death', {
+        grip: 'none',
+        scrubFrac: Math.min(0.95, this.deathAnimTime),
+        flashlightOn: false
+      });
+      const camPos = new THREE.Vector3(
+        this.position.x + Math.sin(this.yaw) * 3.4,
+        this.position.y + 2.35,
+        this.position.z + Math.cos(this.yaw) * 3.4
+      );
+      this.camera.position.copy(camPos);
+      this.camera.lookAt(this.position.x, this.position.y + 0.35, this.position.z);
+      this.camera.updateMatrixWorld(true);
+      return;
+    }
+
+    if (this.isInputBlocked) {
+      this.keys = {};
+      this.isLeftMouseDown = false;
+      this.isAiming = false;
+      this.velocity.set(0, 0, 0);
+      this.avatarGroup.position.copy(this.position);
+      this.avatarGroup.rotation.y = this.yaw + Math.PI;
+      this.avatarGroup.visible = !this.isFirstPerson;
+      this.fpvHandGroup.visible = this.isFirstPerson;
+      this.camera.updateMatrixWorld(true);
+      return;
+    }
+
     const prevY = this.position.y;
     const wasGrounded = this.isGrounded;
 

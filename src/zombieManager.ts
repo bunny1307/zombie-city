@@ -893,10 +893,20 @@ export class ZombieManager {
 
   // Citizen wave & kill tracking (Total constant = 90: 20 within 50m -> remaining 70 on crossing 50m)
   hordeReady = false;
+  isPaused = false;
   private initialPlayerPos = new THREE.Vector3();
   citizenKillCount = 0;
+  levelCitizenKills = 0;
   spawnedCitizenTotal = 0;
   extraWaveSpawned = false;
+
+  // Progressive 1-decimal scoring (Demons + Protectors total = 1000.0; Time Bonus & No-Citizen Bonus can exceed 1000.0)
+  score = 0;
+  private levelStartScore = 0;
+  levelElapsedSec = 0;
+  killedProtectorsThisLevel = 0;
+  private protectorBonusAwarded = false;
+  onLevelCompleteUi?: (completedLevel: number, nextLevel: number, isVictory: boolean) => void;
 
   // Ruin 3D model, floating demon tendrils, infinite protector timer & dev HUD
   private ruinMesh: THREE.Object3D | null = null;
@@ -963,15 +973,6 @@ export class ZombieManager {
       this.ruinDevHudEl = dev;
     }
 
-    const nextBtn = document.getElementById('btn-next-level');
-    if (nextBtn) {
-      nextBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-      nextBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        (nextBtn as HTMLElement).blur();
-        void this.confirmAndLoadNextLevel();
-      });
-    }
     window.addEventListener('keydown', (e) => {
       if (e.code === 'BracketRight') {
         e.preventDefault();
@@ -1005,7 +1006,24 @@ export class ZombieManager {
     };
   }
 
-  private showLevelCompletePrompt(completedLevel: number, nextLevel: number) {
+  private round1(val: number): number {
+    return Math.round(val * 10) / 10;
+  }
+
+  private syncScoreHud() {
+    const el = document.getElementById('score-status');
+    if (el) el.innerText = this.score.toFixed(1);
+    const dEl = document.getElementById('death-score-val');
+    if (dEl) dEl.innerText = this.score.toFixed(1);
+    const dlEl = document.getElementById('death-level-val');
+    if (dlEl) dlEl.innerText = String(this.currentDemonLevel);
+  }
+
+  private showLevelCompletePrompt(
+    completedLevel: number,
+    nextLevel: number,
+    breakdown?: { earned: number; timeBonus: number; pacifistBonus: number; isVictory: boolean }
+  ) {
     this.awaitingNextLevelConfirm = true;
     if (document.pointerLockElement) {
       document.exitPointerLock();
@@ -1013,14 +1031,32 @@ export class ZombieManager {
     const overlay = document.getElementById('level-complete-overlay');
     const titleEl = document.getElementById('lvl-complete-title');
     const subEl = document.getElementById('lvl-complete-sub');
+    const nextBtn = document.getElementById('btn-next-level') as HTMLButtonElement | null;
     const btnLbl = document.getElementById('btn-next-level-label');
-    if (titleEl) titleEl.innerText = `LEVEL ${completedLevel} COMPLETED!`;
-    if (subEl) subEl.innerText = `Ruin energy cleared. Click below or press [Enter] to load Level ${nextLevel}.`;
-    if (btnLbl) btnLbl.innerText = `Start Level ${nextLevel} [Enter]`;
+    const isVictory = Boolean(breakdown?.isVictory);
+
+    if (titleEl) titleEl.innerText = isVictory ? 'ALL 5 LEVELS COMPLETED!' : `LEVEL ${completedLevel} COMPLETED!`;
+    if (subEl) {
+      subEl.innerText = isVictory
+        ? 'You purified every Demon Ruin and saved the city!'
+        : `Ruin energy cleared. Choose Replay, Next Level (Level ${nextLevel}), Restart, or Settings.`;
+    }
+    if (nextBtn) nextBtn.style.display = isVictory ? 'none' : 'inline-flex';
+    if (btnLbl) btnLbl.innerText = `NEXT LEVEL (${nextLevel})`;
+
+    const setVal = (id: string, v: number) => {
+      const e = document.getElementById(id);
+      if (e) e.innerText = v.toFixed(1);
+    };
+    setVal('lvl-earned-val', breakdown?.earned ?? 0);
+    setVal('lvl-time-val', breakdown?.timeBonus ?? 0);
+    setVal('lvl-pacifist-val', breakdown?.pacifistBonus ?? 0);
+    setVal('lvl-total-val', this.score);
+
     if (overlay) {
       overlay.style.display = 'flex';
-      document.getElementById('btn-next-level')?.focus();
     }
+    this.onLevelCompleteUi?.(completedLevel, nextLevel, isVictory);
   }
 
   /**
@@ -1036,6 +1072,10 @@ export class ZombieManager {
     this.ruinFadeProgress = 0;
     this.activeDemon = null;
     this.spawnedProtectorsThisLevel = 0;
+    this.killedProtectorsThisLevel = 0;
+    this.protectorBonusAwarded = false;
+    this.levelCitizenKills = 0;
+    this.levelElapsedSec = 0;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -1086,6 +1126,7 @@ export class ZombieManager {
       await nextAnimationFrame();
       this.clearPreviousDemonStage();
       this.currentDemonLevel = targetLevel;
+      this.levelStartScore = this.score;
       this.allDemonsDefeated = false;
 
       updateLoadingProgress(48, `Scouting random Ruin site for Level ${targetLevel}...`);
@@ -1104,6 +1145,7 @@ export class ZombieManager {
       updateLoadingProgress(96, `Deploying Level ${targetLevel} Protectors...`);
       await nextAnimationFrame();
       await hideLoadingScreen();
+      this.syncScoreHud();
       this.refreshDevHud(this.player.position);
     } finally {
       this.isLoadingLevel = false;
@@ -1118,7 +1160,28 @@ export class ZombieManager {
 
   async confirmAndLoadNextLevel() {
     if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
+    const nextLvl = Math.min(5, this.currentDemonLevel + 1);
+    await this.loadDemonStage(nextLvl, false);
+  }
+
+  async replayCurrentLevel() {
+    if (this.isLoadingLevel) return;
+    this.score = this.levelStartScore;
+    this.syncScoreHud();
+    this.inventory.restoreVitalsForReplay();
+    this.player.reviveAtSpawn();
     await this.loadDemonStage(this.currentDemonLevel, false);
+  }
+
+  async restartNewGameFromLevel1() {
+    if (this.isLoadingLevel) return;
+    this.score = 0;
+    this.levelStartScore = 0;
+    this.citizenKillCount = 0;
+    this.syncScoreHud();
+    this.inventory.resetForNewGame();
+    this.player.reviveAtSpawn();
+    await this.loadDemonStage(1, false);
   }
 
   private refreshDevHud(playerPos: THREE.Vector3) {
@@ -1669,10 +1732,34 @@ export class ZombieManager {
   }
 
   checkDemonDeath(z: ZombieEntity, wasKilled: boolean) {
-    if (wasKilled && z.role === 'citizen') {
+    if (!wasKilled) return;
+    const dist = z.position.distanceTo(this.player.position);
+    this.player.playSpatialSound('zombie_death', dist, z.role === 'demon' ? 0.85 : 0.65, 220);
+
+    if (z.role === 'citizen') {
       this.citizenKillCount++;
+      this.levelCitizenKills++;
+      this.score = Math.max(0, this.round1(this.score - 12.5));
+      this.syncScoreHud();
+      return;
     }
-    if (wasKilled && z.role === 'demon' && z === this.activeDemon) {
+
+    if (z.role === 'protector') {
+      this.killedProtectorsThisLevel++;
+      const lim = getProtectorLimits(this.currentDemonLevel);
+      const protPool = [26.7, 33.3, 40.0, 46.7, 53.3][this.currentDemonLevel - 1] ?? 26.7;
+      if (!this.protectorBonusAwarded) {
+        if (Number.isFinite(lim.maxTotal) && this.killedProtectorsThisLevel >= lim.maxTotal) {
+          this.protectorBonusAwarded = true;
+          this.score = this.round1(this.score + protPool);
+          this.syncScoreHud();
+          this.showBanner(`ALL ${lim.maxTotal} PROTECTORS SLAIN! +${protPool.toFixed(1)} BONUS!`, 3000);
+        }
+      }
+      return;
+    }
+
+    if (z.role === 'demon' && z === this.activeDemon) {
       const completedLevel = this.currentDemonLevel;
       this.activeDemon = null;
       this.ruinFading = true;
@@ -1683,13 +1770,40 @@ export class ZombieManager {
           this.zombies.splice(i, 1);
         }
       }
-      this.currentDemonLevel++;
-      if (this.currentDemonLevel <= 5) {
-        this.showLevelCompletePrompt(completedLevel, this.currentDemonLevel);
-      } else {
-        this.allDemonsDefeated = true;
-        this.showBanner('VICTORY! ALL 5 DEMON ZOMBIES ANNIHILATED!', 9000);
+
+      const demonPts = [140.0, 150.0, 160.0, 170.0, 180.0][completedLevel - 1] ?? 140.0;
+      const protPool = [26.7, 33.3, 40.0, 46.7, 53.3][completedLevel - 1] ?? 26.7;
+      let earned = demonPts;
+      // If Protector sweep bonus wasn't already claimed during level, award proportional share (or full on fixed-total sweep)
+      if (!this.protectorBonusAwarded) {
+        const lim = getProtectorLimits(completedLevel);
+        const protEarned = Number.isFinite(lim.maxTotal)
+          ? this.round1(protPool * Math.min(1, this.killedProtectorsThisLevel / Math.max(1, lim.maxTotal)))
+          : this.killedProtectorsThisLevel > 0
+            ? protPool
+            : 0;
+        earned = this.round1(earned + protEarned);
       }
+
+      const parSec = [75, 90, 105, 120, 135][completedLevel - 1] ?? 90;
+      const rawTimeBonus =
+        this.levelElapsedSec <= parSec
+          ? Math.min(35.0, (parSec - this.levelElapsedSec) * 0.5)
+          : -Math.min(25.0, (this.levelElapsedSec - parSec) * 0.25);
+      const timeBonus = this.round1(rawTimeBonus);
+      const pacifistBonus = this.levelCitizenKills === 0 ? 20.0 : 0.0;
+
+      this.score = Math.max(0, this.round1(this.score + earned + timeBonus + pacifistBonus));
+      this.syncScoreHud();
+
+      const isVictory = completedLevel >= 5;
+      this.allDemonsDefeated = isVictory;
+      this.showLevelCompletePrompt(completedLevel, Math.min(5, completedLevel + 1), {
+        earned,
+        timeBonus,
+        pacifistBonus,
+        isVictory
+      });
     }
   }
 
@@ -1773,7 +1887,10 @@ export class ZombieManager {
   }
 
   update(delta: number) {
-    if (!this.hordeReady) return;
+    if (!this.hordeReady || this.isPaused) return;
+    if (!this.awaitingNextLevelConfirm && !this.player.isDead) {
+      this.levelElapsedSec += delta;
+    }
     const playerPos = this.player.position;
     const camQuat = this.player.camera.quaternion;
 
@@ -1909,6 +2026,7 @@ export class ZombieManager {
     }
 
     let corpseFrustum: THREE.Frustum | null = null;
+    let closestChaseDist = 999;
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
       z.update(
@@ -1922,12 +2040,16 @@ export class ZombieManager {
             isDemon ? 'Demon Zombie Attack' : z.role === 'protector' ? 'Protector Zombie Attack' : 'Zombie Citizen Attack'
           );
           this.player.screenShake = Math.max(this.player.screenShake, isDemon ? 0.28 : 0.15);
-          this.player.playProceduralTone('knife');
+          this.player.playSpatialSound('zombie_scream', z.position.distanceTo(playerPos), isDemon ? 0.78 : 0.58, 950);
         },
         (origin, target, weapon, level) => this.handleEnemyRangedFire(origin, target, weapon, level),
         this.ruinPos,
         this.ruinDiscovered
       );
+      if (!z.isDead && z.isChasing) {
+        const d = z.position.distanceTo(playerPos);
+        if (d < closestChaseDist) closestChaseDist = d;
+      }
 
       // Keep dead zombie corpses for 30-45s, and NEVER despawn while in the player's sight
       if (z.isDead && z.corpseTimer <= 0) {
@@ -1944,6 +2066,9 @@ export class ZombieManager {
           this.zombies.splice(i, 1);
         }
       }
+    }
+    if (closestChaseDist <= 22) {
+      this.player.playSpatialSound('zombie_sound', closestChaseDist, 0.44, 4200);
     }
   }
 }

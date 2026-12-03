@@ -15,6 +15,7 @@ import { PooledLightManager } from './lightPool.ts';
 import { GrassWorldSystem } from './grassSystem.ts';
 import { InventorySystem } from './inventory.ts';
 import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
+import { renderCreditsList } from './creditsData.ts';
 
 class GameApp {
   scene: THREE.Scene;
@@ -96,7 +97,9 @@ class GameApp {
     this.tower10 = new Tower10Building(this.scene, this.player, this.lightPool);
 
     // 7. Populate All GLB Assets + 22 Explorable City Buildings + Instanced GLB Grass + Trees + Hitbox Audit
-    showLoadingScreen('Zombie City', 12, 'Loading 22 city buildings, roads, houses & vehicles...');
+    showLoadingScreen('ZOMBIE IN THE CITY', 12, 'Loading 22 city buildings, roads, houses & vehicles...');
+    renderCreditsList();
+    this.setupUiFlow();
     this.worldDecorator = new WorldDecorator(this.scene, this.modelLoader, this.player, this.inventory, this.lightPool);
     this.worldDecorator
       .populateAll()
@@ -130,16 +133,170 @@ class GameApp {
         console.log('[Hitbox Audit]', audit);
 
         await hideLoadingScreen();
+        this.showMainMenu(false);
       })
       .catch(async (err) => {
         console.error('WorldDecorator error:', err);
         await hideLoadingScreen();
+        this.showMainMenu(false);
       });
 
     this.setupTestingHotkeys();
     window.addEventListener('resize', () => this.onWindowResize());
 
     requestAnimationFrame((t) => this.animate(t));
+  }
+
+  private hasStartedGame = false;
+  private isPaused = false;
+  private settingsReturnTo: 'menu' | 'level' = 'menu';
+
+  private showMainMenu(isPauseMenu: boolean) {
+    const menu = document.getElementById('retro-menu-overlay');
+    const resumeBtn = document.getElementById('btn-menu-resume');
+    const pauseHudBtn = document.getElementById('btn-hud-pause');
+    const credits = document.getElementById('retro-credits-overlay');
+    const death = document.getElementById('death-overlay');
+    if (credits) credits.style.display = 'none';
+    if (death) death.style.display = 'none';
+    if (resumeBtn) resumeBtn.style.display = isPauseMenu ? 'inline-flex' : 'none';
+    if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+    if (menu) menu.style.display = 'flex';
+    this.isPaused = true;
+    this.player.isInputBlocked = true;
+    this.zombieManager.isPaused = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  private resumeGameplay() {
+    const menu = document.getElementById('retro-menu-overlay');
+    const credits = document.getElementById('retro-credits-overlay');
+    const lvlOverlay = document.getElementById('level-complete-overlay');
+    const death = document.getElementById('death-overlay');
+    const pauseHudBtn = document.getElementById('btn-hud-pause');
+    if (menu) menu.style.display = 'none';
+    if (credits) credits.style.display = 'none';
+    if (lvlOverlay) lvlOverlay.style.display = 'none';
+    if (death) death.style.display = 'none';
+    if (pauseHudBtn) pauseHudBtn.style.display = 'block';
+    this.isPaused = false;
+    this.player.isInputBlocked = false;
+    this.zombieManager.isPaused = false;
+  }
+
+  private setupUiFlow() {
+    const menu = document.getElementById('retro-menu-overlay');
+    const credits = document.getElementById('retro-credits-overlay');
+    const lvlOverlay = document.getElementById('level-complete-overlay');
+    const death = document.getElementById('death-overlay');
+    const pauseHudBtn = document.getElementById('btn-hud-pause');
+
+    document.getElementById('btn-menu-new-game')?.addEventListener('click', async () => {
+      if (menu) menu.style.display = 'none';
+      if (this.hasStartedGame) {
+        await this.zombieManager.restartNewGameFromLevel1();
+      }
+      this.hasStartedGame = true;
+      this.resumeGameplay();
+    });
+
+    document.getElementById('btn-menu-resume')?.addEventListener('click', () => {
+      if (!this.hasStartedGame) return;
+      this.resumeGameplay();
+    });
+
+    document.getElementById('btn-menu-credits')?.addEventListener('click', () => {
+      if (menu) menu.style.display = 'none';
+      if (credits) credits.style.display = 'flex';
+    });
+
+    document.getElementById('btn-credits-back')?.addEventListener('click', () => {
+      if (credits) credits.style.display = 'none';
+      this.showMainMenu(this.hasStartedGame && this.isPaused);
+    });
+
+    document.getElementById('btn-menu-settings')?.addEventListener('click', () => {
+      this.settingsReturnTo = 'menu';
+      if (menu) menu.style.display = 'none';
+      this.player.controlsSettings.toggleSettingsPanel(true);
+    });
+
+    document.getElementById('btn-level-settings')?.addEventListener('click', () => {
+      this.settingsReturnTo = 'level';
+      if (lvlOverlay) lvlOverlay.style.display = 'none';
+      this.player.controlsSettings.toggleSettingsPanel(true);
+    });
+
+    this.player.controlsSettings.onSettingsClosed = () => {
+      if (this.settingsReturnTo === 'level' && this.zombieManager.awaitingNextLevelConfirm) {
+        if (lvlOverlay) lvlOverlay.style.display = 'flex';
+      } else {
+        this.showMainMenu(this.hasStartedGame && this.isPaused);
+      }
+    };
+
+    pauseHudBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!this.hasStartedGame || this.player.isDead || this.zombieManager.awaitingNextLevelConfirm) return;
+      this.showMainMenu(true);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyP' && this.hasStartedGame && !this.player.isDead && !this.zombieManager.awaitingNextLevelConfirm && !this.player.controlsSettings.isSettingsOpen) {
+        if (this.isPaused) {
+          this.resumeGameplay();
+        } else {
+          this.showMainMenu(true);
+        }
+      }
+    });
+
+    this.zombieManager.onLevelCompleteUi = () => {
+      this.player.isInputBlocked = true;
+      this.zombieManager.isPaused = true;
+      if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+    };
+
+    document.getElementById('btn-replay-level')?.addEventListener('click', async () => {
+      if (lvlOverlay) lvlOverlay.style.display = 'none';
+      await this.zombieManager.replayCurrentLevel();
+      this.resumeGameplay();
+    });
+
+    document.getElementById('btn-next-level')?.addEventListener('click', async () => {
+      if (lvlOverlay) lvlOverlay.style.display = 'none';
+      await this.zombieManager.confirmAndLoadNextLevel();
+      this.resumeGameplay();
+    });
+
+    document.getElementById('btn-restart-game')?.addEventListener('click', async () => {
+      if (lvlOverlay) lvlOverlay.style.display = 'none';
+      await this.zombieManager.restartNewGameFromLevel1();
+      this.hasStartedGame = true;
+      this.resumeGameplay();
+    });
+
+    this.player.onPlayerDied = () => {
+      if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+      const dScore = document.getElementById('death-score-val');
+      const dLvl = document.getElementById('death-level-val');
+      if (dScore) dScore.innerText = this.zombieManager.score.toFixed(1);
+      if (dLvl) dLvl.innerText = String(this.zombieManager.currentDemonLevel);
+      if (death) death.style.display = 'flex';
+    };
+
+    document.getElementById('btn-death-replay')?.addEventListener('click', async () => {
+      if (death) death.style.display = 'none';
+      await this.zombieManager.replayCurrentLevel();
+      this.resumeGameplay();
+    });
+
+    document.getElementById('btn-death-new-game')?.addEventListener('click', async () => {
+      if (death) death.style.display = 'none';
+      await this.zombieManager.restartNewGameFromLevel1();
+      this.hasStartedGame = true;
+      this.resumeGameplay();
+    });
   }
 
   setupTestingHotkeys() {
