@@ -4,7 +4,7 @@ import { ModelLoader } from './modelLoader.ts';
 import { extractNamedSubNodes } from './packExtractor.ts';
 import { WeaponGripPose } from './soldierRig.ts';
 
-export type ItemKind = 'weapon' | 'melee' | 'grenade' | 'food' | 'ammo';
+export type ItemKind = 'weapon' | 'melee' | 'grenade' | 'food' | 'ammo' | 'utility';
 export type CaliberId = '45_acp' | '9mm_para' | '12_gauge' | '556_nato' | '30_06';
 
 export interface CaliberInfo {
@@ -499,6 +499,20 @@ export const ITEM_TEMPLATES: Record<string, ItemTemplate> = {
     worldLength: 0.34,
     handScale: 0.24,
     fpvScale: 0.24
+  },
+  torch_lens: {
+    id: 'torch_lens',
+    name: 'Torch Lens',
+    shortName: 'Lens',
+    icon: '🔦',
+    kind: 'utility',
+    grip: 'food',
+    maxStack: 1,
+    modelType: 'registry',
+    modelKey: 'prop_torch_lens',
+    worldLength: 0.3,
+    handScale: 0.45,
+    fpvScale: 0.36
   }
 };
 
@@ -774,6 +788,24 @@ export class InventorySystem {
     return true;
   }
 
+  hasItemTemplate(templateId: string): boolean {
+    return this.slots.some((s) => s !== null && s.templateId === templateId && s.count > 0);
+  }
+
+  consumeOneItemTemplate(templateId: string): boolean {
+    for (let i = 0; i < this.slots.length; i++) {
+      const s = this.slots[i];
+      if (s && s.templateId === templateId && s.count > 0) {
+        s.count -= 1;
+        if (s.count <= 0) this.slots[i] = null;
+        this.refreshHud();
+        this.notifySelectionChanged();
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Key Q: Drops the currently held item right onto the ground ~1.2m ahead with pickup immunity.
    */
@@ -969,17 +1001,7 @@ export class InventorySystem {
     const holder = new THREE.Group();
     holder.add(mesh);
 
-    // Subtle colored beacon glow base ring so dropped weapons/ammo/food inside dim boxes/offices read clearly
     const tpl = ITEM_TEMPLATES[templateId];
-    const glowColor =
-      tpl.kind === 'food' ? 0x2ed573 : tpl.kind === 'ammo' ? 0x54a0ff : tpl.kind === 'grenade' ? 0xff6b6b : 0xffa502;
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.16, 0.24, 16),
-      new THREE.MeshBasicMaterial({ color: glowColor, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
-    holder.add(ring);
 
     // Lay long guns nearly flat horizontally for display in crates/tables; upright for knives/food/ammo/grenades
     if (tpl.grip === 'smg' || tpl.grip === 'shotgun' || tpl.grip === 'rifle') {
@@ -1436,6 +1458,8 @@ export class InventorySystem {
         pill.innerText = `${active.name} (x${active.count}) • Throw [LMB]`;
       } else if (active.kind === 'food') {
         pill.innerText = `${active.name} (x${active.count}) • Eat [LMB]`;
+      } else if (active.kind === 'utility') {
+        pill.innerText = `${active.name} • Upgraded Torch Beam Active`;
       }
     }
 

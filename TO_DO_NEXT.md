@@ -1,7 +1,7 @@
 # To Do Next
 
-- [ ] Add bullet sounds
+- [x] Add bullet sounds (gunshot, casing clink, flesh/armor/surface impacts, dry-fire)
 - [ ] Add additional buttons
 - [ ] Display health of all zombies in a different way
-- [ ] Increase food density, weapon density, and ammo density by 100%
-- [ ] Remove red circles and other colored circles from zombies and ammo items
+- [x] Increase food density (+200%), weapon density (+100%), and ammo density (+100%) with guaranteed food, ammo, and weapons in every house and building
+- [x] Remove red circles and other colored circles from zombies and ammo items

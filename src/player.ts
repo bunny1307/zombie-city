@@ -524,6 +524,7 @@ export class PlayerController {
 
     if (item.kind === 'weapon') {
       if (item.clip <= 0) {
+        this.playBulletSound('dry_fire');
         this.tryStartReload();
         return;
       }
@@ -629,6 +630,9 @@ export class PlayerController {
       this.fpvMuzzleFlash.visible = true;
     }
 
+    let playedImpactSound = false;
+    this.playBulletSound('bullet_casing');
+
     for (let p = 0; p < pellets; p++) {
       let targetPt = targetBase.clone();
       if (p > 0 || (!this.isAiming && spread > 0)) {
@@ -653,6 +657,10 @@ export class PlayerController {
         this.spawnTracer(muzzleOrigin, zHit.point);
         const blockedByDemonArmor = zHit.zombie.role === 'demon';
         this.spawnImpactSpark(zHit.point, blockedByDemonArmor ? 0x74b9ff : 0xd63031);
+        if (!playedImpactSound) {
+          playedImpactSound = true;
+          this.playBulletSound(blockedByDemonArmor ? 'bullet_hit_armor' : 'bullet_hit_flesh', zHit.isHeadshot);
+        }
         const baseDmg = this.inventory?.activeTemplate?.damage ?? 28;
         const dmg = zHit.isHeadshot ? Math.round(baseDmg * 1.6) : baseDmg;
         const killed = zHit.zombie.takeDamage(dmg, 'gun');
@@ -670,6 +678,10 @@ export class PlayerController {
         if (hit || crosshair.hit) {
           this.spawnImpactSpark(hitPoint, 0xffd25a);
           this.spawnBulletDecal(hitPoint, hitNormal);
+          if (!playedImpactSound) {
+            playedImpactSound = true;
+            this.playBulletSound('bullet_hit_surface');
+          }
         }
       }
     }
@@ -1074,6 +1086,71 @@ export class PlayerController {
     });
   }
 
+  playBulletSound(
+    kind: 'bullet_hit_flesh' | 'bullet_hit_armor' | 'bullet_hit_surface' | 'bullet_casing' | 'dry_fire',
+    isHeadshot = false
+  ) {
+    const ctx = this.ensureAudioContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const dest = this.masterGain ?? ctx.destination;
+    const now = ctx.currentTime;
+
+    const burst = (delay: number, dur: number, type: BiquadFilterType, f0: number, f1: number, peak: number, q = 1.0) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      flt.type = type;
+      flt.Q.value = q;
+      flt.frequency.setValueAtTime(f0, now + delay);
+      flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + delay + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak, now + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(dest);
+      src.start(now + delay);
+      src.stop(now + delay + dur + 0.02);
+    };
+
+    const ping = (delay: number, f0: number, f1: number, dur: number, peak: number, wave: OscillatorType = 'triangle') => {
+      const osc = ctx.createOscillator();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(f0, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + delay + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak, now + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(now + delay);
+      osc.stop(now + delay + dur + 0.01);
+    };
+
+    if (kind === 'dry_fire') {
+      ping(0, 1950, 720, 0.025, 0.14, 'square');
+      burst(0, 0.022, 'highpass', 2400, 1200, 0.09, 2.0);
+    } else if (kind === 'bullet_casing') {
+      const f = 3200 + Math.random() * 900;
+      ping(0.16, f, f * 0.72, 0.04, 0.055, 'sine');
+      ping(0.24, f * 1.12, f * 0.8, 0.03, 0.035, 'sine');
+    } else if (kind === 'bullet_hit_flesh') {
+      burst(0.01, 0.055, 'lowpass', isHeadshot ? 1600 : 1100, 260, isHeadshot ? 0.20 : 0.14, 0.8);
+      if (isHeadshot) {
+        ping(0.01, 1450, 420, 0.05, 0.12, 'triangle');
+      }
+    } else if (kind === 'bullet_hit_armor') {
+      ping(0.01, 2400 + Math.random() * 400, 950, 0.075, 0.13, 'triangle');
+      burst(0.01, 0.06, 'bandpass', 2900, 1100, 0.10, 2.4);
+    } else if (kind === 'bullet_hit_surface') {
+      const ricochet = Math.random() < 0.45;
+      burst(0.01, 0.05, 'bandpass', 2200, 550, 0.11, 1.4);
+      if (ricochet) {
+        ping(0.015, 1900 + Math.random() * 500, 780, 0.085, 0.06, 'sine');
+      }
+    }
+  }
+
   /**
    * Realistic percussive acoustic synthesis for real-world gunfire transients, blasts, knife slashes & foley.
    */
@@ -1278,11 +1355,7 @@ export class PlayerController {
       this.fpvHandGroup.visible = false;
       this.fpvLeftPivot.visible = false;
       this.flashlight.intensity = 0;
-      this.soldierRig.animateStudioPreview(0, 'gun:death', {
-        grip: 'none',
-        scrubFrac: Math.min(0.95, this.deathAnimTime),
-        flashlightOn: false
-      });
+      this.soldierRig.animateDeathPose(Math.min(0.95, this.deathAnimTime));
       const camPos = new THREE.Vector3(
         this.position.x + Math.sin(this.yaw) * 3.4,
         this.position.y + 2.35,

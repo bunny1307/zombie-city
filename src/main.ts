@@ -86,7 +86,7 @@ class GameApp {
 
     // 5. Environment (Roads, Sidewalks, Grass Ground, Batched Trees, Sky)
     this.environment = new CityEnvironment(this.scene, this.player, this.lightPool);
-    this.horrorSystem = new IndoorHorrorSystem(this.scene, this.player, this.environment, this.collision);
+    this.horrorSystem = new IndoorHorrorSystem(this.scene, this.player, this.environment, this.collision, this.inventory);
     this.horrorSystem.setZombieManager(this.zombieManager);
 
     // 6. Build All 5 Main Explorable Buildings (Batched Static Meshes + Pooled Lights)

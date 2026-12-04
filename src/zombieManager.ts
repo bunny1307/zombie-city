@@ -228,21 +228,6 @@ export class ZombieEntity {
       gunMesh.position.set(0.28 * levelScale, 1.45 * levelScale, 0.65 * levelScale);
       this.mesh.add(gunMesh);
     }
-
-    // Demon aura ground ring
-    if (role === 'demon') {
-      const ringGeo = new THREE.RingGeometry(0.95, 1.22, 24);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: level === 5 ? 0xff0033 : 0xb3001b,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.68
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.06;
-      this.mesh.add(ring);
-    }
   }
 
   private playAnim(name: string, fadeSec = 0.18, forceRestart = false) {
@@ -903,6 +888,7 @@ export class ZombieManager {
   // Progressive 1-decimal scoring (Demons + Protectors total = 1000.0; Time Bonus & No-Citizen Bonus can exceed 1000.0)
   score = 0;
   private levelStartScore = 0;
+  private levelScores: number[] = [0, 0, 0, 0, 0];
   levelElapsedSec = 0;
   killedProtectorsThisLevel = 0;
   private protectorBonusAwarded = false;
@@ -954,10 +940,10 @@ export class ZombieManager {
       const div = document.createElement('div');
       div.id = 'demon-banner';
       div.style.cssText =
-        'position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:8px;' +
-        'background:linear-gradient(90deg,rgba(120,10,20,0.92),rgba(40,5,15,0.92));color:#fff;' +
-        'font-family:sans-serif;font-weight:700;font-size:15px;letter-spacing:0.5px;border:1px solid #ff4757;' +
-        'z-index:999;display:none;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,0.6);';
+        'position:fixed;top:62px;left:50%;transform:translateX(-50%);padding:8px 18px;border-radius:0;' +
+        'background:rgba(11,16,8,0.94);color:#b5d477;' +
+        'font-family:"Silkscreen",monospace;font-weight:700;font-size:11px;letter-spacing:0.6px;border:2px solid #536434;' +
+        'z-index:999;display:none;text-align:center;box-shadow:0 4px 0 rgba(0,0,0,0.72);text-transform:uppercase;';
       document.body.appendChild(div);
       this.bannerEl = div;
     }
@@ -966,9 +952,9 @@ export class ZombieManager {
       const dev = document.createElement('div');
       dev.id = 'ruin-dev-hud';
       dev.style.cssText =
-        'position:fixed;bottom:160px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;' +
-        'background:rgba(12,10,16,0.84);border:1px solid rgba(255,71,87,0.38);color:#e2c6cc;' +
-        'font-family:monospace;font-size:11.5px;z-index:997;pointer-events:none;white-space:nowrap;';
+        'position:fixed;bottom:146px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:0;' +
+        'background:rgba(11,16,8,0.90);border:2px solid #536434;color:#dce6cc;' +
+        'font-family:"Silkscreen",monospace;font-size:10px;z-index:997;pointer-events:none;white-space:nowrap;';
       document.body.appendChild(dev);
       this.ruinDevHudEl = dev;
     }
@@ -1052,6 +1038,17 @@ export class ZombieManager {
     setVal('lvl-time-val', breakdown?.timeBonus ?? 0);
     setVal('lvl-pacifist-val', breakdown?.pacifistBonus ?? 0);
     setVal('lvl-total-val', this.score);
+
+    const wiseBox = document.getElementById('lvl-wise-scores-box');
+    if (wiseBox) {
+      wiseBox.style.display = isVictory ? 'grid' : 'none';
+      if (isVictory) {
+        for (let i = 1; i <= 5; i++) {
+          setVal(`lvl-score-${i}`, this.levelScores[i - 1] ?? 0);
+        }
+        setVal('lvl-score-final', this.score);
+      }
+    }
 
     if (overlay) {
       overlay.style.display = 'flex';
@@ -1177,6 +1174,7 @@ export class ZombieManager {
     if (this.isLoadingLevel) return;
     this.score = 0;
     this.levelStartScore = 0;
+    this.levelScores = [0, 0, 0, 0, 0];
     this.citizenKillCount = 0;
     this.syncScoreHud();
     this.inventory.resetForNewGame();
@@ -1793,7 +1791,9 @@ export class ZombieManager {
       const timeBonus = this.round1(rawTimeBonus);
       const pacifistBonus = this.levelCitizenKills === 0 ? 20.0 : 0.0;
 
-      this.score = Math.max(0, this.round1(this.score + earned + timeBonus + pacifistBonus));
+      const levelNet = this.round1(earned + timeBonus + pacifistBonus);
+      this.levelScores[completedLevel - 1] = levelNet;
+      this.score = Math.max(0, this.round1(this.score + levelNet));
       this.syncScoreHud();
 
       const isVictory = completedLevel >= 5;

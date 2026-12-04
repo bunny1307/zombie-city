@@ -65,9 +65,6 @@ export class AnimatedSoldierRig {
 
   private rightHandMount = new THREE.Group();
   private leftHandMount = new THREE.Group();
-  private mountOverridePos: THREE.Vector3 | null = null;
-  private mountOverrideRot: THREE.Euler | null = null;
-  private mountOverrideScale: number | null = null;
   private equippedHandObj: THREE.Object3D | null = null;
   private equippedItemId: string | null = null;
   private equippedLeftTorchObj: THREE.Object3D | null = null;
@@ -572,23 +569,24 @@ export class AnimatedSoldierRig {
     m1911_pistol:  [-0.135, -0.022,  0.008]
   };
 
-  private static seatModeForGrip(grip: WeaponGripPose): 'sword' | 'sword_run' | 'knife' | 'gun' | 'pistol' | 'hold' {
-    if (grip === 'sword') return 'sword';
-    if (grip === 'knife') return 'knife';
-    if (grip === 'pistol') return 'pistol';
-    if (grip === 'smg' || grip === 'rifle' || grip === 'shotgun') return 'gun';
-    return 'hold';
+  animateDeathPose(scrubFrac: number) {
+    if (!this.loaded || !this.swordMixer) return;
+    if (this.equippedLeftTorchObj) this.equippedLeftTorchObj.visible = false;
+    if (this.activeMixamoMode !== 'unarmed') this.resetFromMixamoMode();
+    this.activeMixamoMode = 'unarmed';
+    this.activeGunAnim = this.playBankAnim(this.gunActions, this.activeGunAnim, 'death', 0.14);
+    const act = this.gunActions['death'];
+    if (act) {
+      const d = act.getClip().duration || 1;
+      act.paused = false;
+      act.time = Math.max(0, Math.min(d - 0.001, scrubFrac * d));
+      act.timeScale = 0;
+    }
+    this.applyHandMountSeat('hold');
+    this.swordMixer.update(0);
   }
 
   private applyHandMountSeat(mode: 'sword' | 'sword_run' | 'knife' | 'gun' | 'pistol' | 'hold', poseHint = 'gunplay_rapid') {
-    if (this.mountOverridePos && this.mountOverrideRot) {
-      this.rightHandMount.position.copy(this.mountOverridePos);
-      this.rightHandMount.rotation.copy(this.mountOverrideRot);
-      if (this.equippedHandObj && this.mountOverrideScale !== null) {
-        this.equippedHandObj.scale.setScalar(this.mountOverrideScale);
-      }
-      return;
-    }
     if (mode === 'sword_run') {
       this.rightHandMount.position.set(-0.165, -0.04, -0.02);
       this.rightHandMount.rotation.copy(AnimatedSoldierRig.SWORD_RUN_GRIP_EULER);
@@ -614,118 +612,6 @@ export class AnimatedSoldierRig {
       const e = AnimatedSoldierRig.GUN_EULERS[poseHint] ?? AnimatedSoldierRig.GUN_EULERS.gunplay_rapid;
       this.rightHandMount.rotation.copy(e);
     }
-  }
-
-  /** Exposes/sets rightHandMount & weapon scale for the interactive `/models.html` grip tuner. */
-  setHandMountOverride(pos: THREE.Vector3 | null, rot: THREE.Euler | null, itemScale: number | null = null) {
-    this.mountOverridePos = pos ? pos.clone() : null;
-    this.mountOverrideRot = rot ? rot.clone() : null;
-    this.mountOverrideScale = itemScale;
-    if (this.equippedHandObj && itemScale !== null) {
-      this.equippedHandObj.scale.setScalar(itemScale);
-    }
-  }
-
-  getHandMountState() {
-    return {
-      pos: this.rightHandMount.position.clone(),
-      rot: new THREE.Euler().setFromQuaternion(this.rightHandMount.quaternion),
-      scale: this.equippedHandObj ? this.equippedHandObj.scale.x : 1
-    };
-  }
-
-  /** Studio/Showcase helper: drives an arbitrary clip cleanly with optional time scrub (`0..1`) for visual inspection. */
-  animateStudioPreview(
-    delta: number,
-    clipKey: string,
-    opts: { grip: WeaponGripPose; paused?: boolean; scrubFrac?: number | null; timeScale?: number; flashlightOn?: boolean }
-  ) {
-    if (!this.loaded || !this.swordMixer) return;
-    if (this.equippedLeftTorchObj) {
-      this.equippedLeftTorchObj.visible = Boolean(opts.flashlightOn);
-    }
-
-    const scale = opts.timeScale ?? 1.0;
-    const isSword = clipKey.startsWith('sword:');
-    const isUnarmed = clipKey === 'unarmed:run';
-    const isDeath = clipKey === 'gun:death';
-
-    const updateClipProgress = (act: THREE.AnimationAction | undefined) => {
-      if (!act) return;
-      if (opts.scrubFrac !== undefined && opts.scrubFrac !== null) {
-        const d = act.getClip().duration || 1;
-        act.paused = false;
-        act.time = Math.max(0, Math.min(d - 0.001, opts.scrubFrac * d));
-        act.timeScale = 0;
-      } else if (opts.paused) {
-        act.timeScale = 0;
-      } else {
-        act.paused = false;
-        act.timeScale = scale;
-      }
-    };
-
-    if (isSword) {
-      if (this.activeMixamoMode !== 'sword') this.resetFromMixamoMode();
-      this.activeMixamoMode = 'sword';
-      const cName = clipKey.slice(6);
-      this.activeSwordAnim = this.playBankAnim(this.swordActions, this.activeSwordAnim, cName, 0.14);
-      const act = this.swordActions[cName];
-      if (act && act.loop === THREE.LoopOnce && act.time >= (act.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
-        act.reset().play();
-      }
-      updateClipProgress(act);
-      const seat =
-        opts.grip === 'sword'
-          ? cName === 'run'
-            ? 'sword_run'
-            : 'sword'
-          : AnimatedSoldierRig.seatModeForGrip(opts.grip);
-      this.applyHandMountSeat(seat);
-      this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
-      return;
-    }
-
-    if (isUnarmed || isDeath) {
-      if (this.activeMixamoMode !== 'unarmed') this.resetFromMixamoMode();
-      this.activeMixamoMode = 'unarmed';
-      const cName = isDeath ? 'death' : 'unarmed_run';
-      this.activeGunAnim = this.playBankAnim(this.gunActions, this.activeGunAnim, cName, 0.14);
-      const act = this.gunActions[cName];
-      if (act && isDeath && act.time >= (act.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
-        act.reset().play();
-      }
-      updateClipProgress(act);
-      this.applyHandMountSeat(AnimatedSoldierRig.seatModeForGrip(opts.grip));
-      this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
-      return;
-    }
-
-    // Firearm preview combinations (`gun:rifle_idle`, `gun:gunplay`, `gun:gunplay_rapid`, `gun:draw_gun`, `gun:aim_run`, `gun:run_carry`)
-    if (this.activeMixamoMode !== 'gun') this.resetFromMixamoMode();
-    this.activeMixamoMode = 'gun';
-    const sub = clipKey.replace(/^gun:/, '');
-    const lowerName = sub === 'aim_run' || sub === 'run_carry' ? 'run_lower' : 'idle_lower';
-    const upperName =
-      sub === 'gunplay'
-        ? 'gunplay_upper'
-        : sub === 'gunplay_rapid' || sub === 'aim_run'
-          ? 'gunplay_rapid_upper'
-          : sub === 'draw_gun'
-            ? 'draw_gun_upper'
-            : 'rifle_idle_upper';
-
-    this.activeLowerAnim = this.playBankAnim(this.gunActions, this.activeLowerAnim, lowerName, 0.14);
-    this.activeUpperAnim = this.playBankAnim(this.gunActions, this.activeUpperAnim, upperName, 0.14);
-    const lAct = this.gunActions[lowerName];
-    const uAct = this.gunActions[upperName];
-    if (uAct && upperName === 'draw_gun_upper' && uAct.time >= (uAct.getClip().duration || 1) - 0.02 && !opts.paused && opts.scrubFrac == null) {
-      uAct.reset().play();
-    }
-    updateClipProgress(lAct);
-    updateClipProgress(uAct);
-    this.applyHandMountSeat(AnimatedSoldierRig.seatModeForGrip(opts.grip), sub);
-    this.swordMixer.update(opts.paused || opts.scrubFrac != null ? 0 : delta);
   }
 
   /** Returns barrel-tip world position for the right-hand weapon. */

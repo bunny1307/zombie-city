@@ -7,6 +7,7 @@ import { ModelLoader } from './modelLoader.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import { SCHOOL_POS } from './buildings/school.ts';
 import type { ZombieManager } from './zombieManager.ts';
+import type { InventorySystem } from './inventory.ts';
 
 interface HangingFixture {
   kind: 'ceiling' | 'floor';
@@ -83,7 +84,6 @@ export class IndoorHorrorSystem {
   hasLensEquipped = false;
   lensRemainingSec = 0;
   private lensPickupMesh: THREE.Group | null = null;
-  private lensPickupRing: THREE.Mesh | null = null;
   lensPickupActive = false;
   lensPickupPos: THREE.Vector3 | null = null;
   private lensRespawnCooldown = 0;
@@ -95,16 +95,20 @@ export class IndoorHorrorSystem {
   private vignetteLayer!: HTMLElement;
   private lastFlashActiveState = false;
 
+  private inventory: InventorySystem | null = null;
+
   constructor(
     scene: THREE.Scene,
     player: PlayerController,
     environment: CityEnvironment,
-    collision: SpatialCollisionSystem
+    collision: SpatialCollisionSystem,
+    inventory?: InventorySystem
   ) {
     this.scene = scene;
     this.player = player;
     this.environment = environment;
     this.collision = collision;
+    this.inventory = inventory ?? null;
 
     // Torch light: NO images, NO gobos, NO shadows; softly diffused edge cone
     this.player.flashlight.map = null;
@@ -229,18 +233,9 @@ export class IndoorHorrorSystem {
     mesh.position.y = 0.14;
     grp.add(mesh);
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.22, 0.29, 20),
-      new THREE.MeshBasicMaterial({ color: 0x3b82f6, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.04;
-    grp.add(ring);
-
     grp.visible = false;
     this.scene.add(grp);
     this.lensPickupMesh = grp;
-    this.lensPickupRing = ring;
   }
 
   /**
@@ -284,7 +279,8 @@ export class IndoorHorrorSystem {
     this.lensPickupMesh.visible = false;
     this.lensPickupPos = null;
 
-    // Equips directly onto the left-hand torch (does NOT go into inventory!) and resets 5:00 timer
+    // Register Torch Lens in Inventory; upgraded beam is active whenever Torch Lens is in inventory
+    this.inventory?.addItem('torch_lens', 1);
     this.hasLensEquipped = true;
     this.lensRemainingSec = LENS_DURATION_SEC;
     if (this.tpvMountedLens) this.tpvMountedLens.visible = true;
@@ -656,9 +652,9 @@ export class IndoorHorrorSystem {
     const div = document.createElement('div');
     div.id = 'torch-lens-hud';
     div.style.cssText =
-      'position:fixed;bottom:130px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;' +
-      'background:rgba(10,12,18,0.82);border:1px solid rgba(120,145,180,0.28);color:#b8c4d4;' +
-      'font-family:monospace;font-size:12px;z-index:998;pointer-events:none;';
+      'position:fixed;bottom:118px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:0;' +
+      'background:rgba(11,16,8,0.90);border:2px solid #536434;color:#b5d477;' +
+      'font-family:"Silkscreen",monospace;font-size:10px;z-index:998;pointer-events:none;white-space:nowrap;';
     document.body.appendChild(div);
     this.devTimerHud = div;
   }
@@ -1137,10 +1133,6 @@ export class IndoorHorrorSystem {
     // 0. Update Rare Chest Torch Lens Pickup & 5-Minute Cumulative Drain
     if (this.lensPickupActive && this.lensPickupMesh && this.lensPickupPos) {
       this.lensPickupMesh.rotation.y += delta * 1.4;
-      if (this.lensPickupRing) {
-        const s = 1 + Math.sin(t * 3.5) * 0.1;
-        this.lensPickupRing.scale.set(s, s, 1);
-      }
       if (this.player.position.distanceTo(this.lensPickupPos) < 2.2) {
         this.collectTorchLens();
       }
@@ -1151,10 +1143,22 @@ export class IndoorHorrorSystem {
       }
     }
 
+    const lensInInventory = this.inventory ? this.inventory.hasItemTemplate('torch_lens') : this.hasLensEquipped;
+    if (!lensInInventory && this.hasLensEquipped) {
+      this.hasLensEquipped = false;
+      if (this.tpvMountedLens) this.tpvMountedLens.visible = false;
+      if (this.fpvMountedLens) this.fpvMountedLens.visible = false;
+    } else if (lensInInventory && this.lensRemainingSec > 0 && !this.hasLensEquipped) {
+      this.hasLensEquipped = true;
+      if (this.tpvMountedLens) this.tpvMountedLens.visible = true;
+      if (this.fpvMountedLens) this.fpvMountedLens.visible = true;
+    }
+
     if (this.hasLensEquipped && this.lensRemainingSec > 0 && this.player.flashlightOn) {
       this.lensRemainingSec = Math.max(0, this.lensRemainingSec - delta);
       if (this.lensRemainingSec <= 0) {
         this.hasLensEquipped = false;
+        this.inventory?.consumeOneItemTemplate('torch_lens');
         if (this.tpvMountedLens) this.tpvMountedLens.visible = false;
         if (this.fpvMountedLens) this.fpvMountedLens.visible = false;
       }

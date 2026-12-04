@@ -71,8 +71,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        main: path.resolve(process.cwd(), 'index.html'),
-        models: path.resolve(process.cwd(), 'models.html')
+        main: path.resolve(process.cwd(), 'index.html')
       }
     }
   },
