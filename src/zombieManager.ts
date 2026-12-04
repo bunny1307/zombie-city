@@ -118,7 +118,7 @@ export class ZombieEntity {
   private distantFrameTick = Math.floor(Math.random() * 4);
   private groundCheckTimer = Math.random() * 0.16;
 
-  healthBarMesh: THREE.Mesh | null = null;
+  healthBarMesh: THREE.Sprite | null = null;
   private hpCanvas: HTMLCanvasElement | null = null;
   private hpCtx: CanvasRenderingContext2D | null = null;
   private hpTexture: THREE.CanvasTexture | null = null;
@@ -228,21 +228,6 @@ export class ZombieEntity {
       gunMesh.position.set(0.28 * levelScale, 1.45 * levelScale, 0.65 * levelScale);
       this.mesh.add(gunMesh);
     }
-
-    // Demon aura ground ring
-    if (role === 'demon') {
-      const ringGeo = new THREE.RingGeometry(0.95, 1.22, 24);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: level === 5 ? 0xff0033 : 0xb3001b,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.68
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.06;
-      this.mesh.add(ring);
-    }
   }
 
   private playAnim(name: string, fadeSec = 0.18, forceRestart = false) {
@@ -304,7 +289,8 @@ export class ZombieEntity {
           if (dist <= 18.0) {
             onMeleeHit(Math.max(10, Math.round(this.meleeDamage * 0.8)), true);
           }
-          this.demonSpellCooldown = Math.max(3.6, 5.0 - 0.5 * (this.level - 3));
+          // Level 4: minimum 6s between cast spells; Level 5: minimum 9s between cast spells
+          this.demonSpellCooldown = (this.level >= 5 ? 9.0 : 6.0) + Math.random() * 2.0;
         }
       }
       if (this.demonAttackTimer >= this.demonAttackDuration) {
@@ -315,10 +301,22 @@ export class ZombieEntity {
     } else {
       this.playAnim('run', 0.2);
       if (dist <= meleeRange && this.attackCooldown <= 0) {
-        const useSpell = this.demonAttackParity % 2 === 1;
-        this.demonAttackParity++;
-        this.startDemonAttack(useSpell ? 'attack2' : 'attack1');
-      } else if (dist > meleeRange + 1.8 && dist <= 28 && this.demonSpellCooldown <= 0) {
+        if (this.level === 2) {
+          this.demonCombatState = 'attack';
+          this.demonAttackKind = 'attack1';
+          this.demonAttackTimer = 0;
+          this.demonAttackDealt = false;
+          this.demonAttackDuration = 0.85;
+          this.demonAttackHitTime = 0.36;
+          this.playAnim('attack', 0.14, true);
+        } else if (this.level === 3) {
+          this.startDemonAttack('attack1');
+        } else {
+          const useSpell = this.demonAttackParity % 2 === 1 && this.demonSpellCooldown <= 0;
+          this.demonAttackParity++;
+          this.startDemonAttack(useSpell ? 'attack2' : 'attack1');
+        }
+      } else if (this.level >= 4 && dist > meleeRange + 1.8 && dist <= 28 && this.demonSpellCooldown <= 0) {
         this.startDemonAttack('attack2');
       } else if (dist > meleeRange * 0.78) {
         const chaseSpeed = this.speed * (this.level >= 4 ? 1.18 : 1.06);
@@ -349,17 +347,21 @@ export class ZombieEntity {
   private ensureHealthBar() {
     if (this.healthBarMesh) return;
     this.hpCanvas = document.createElement('canvas');
-    this.hpCanvas.width = 128;
-    this.hpCanvas.height = 128;
+    this.hpCanvas.width = 256;
+    this.hpCanvas.height = 64;
     this.hpCtx = this.hpCanvas.getContext('2d')!;
+    this.hpCtx.imageSmoothingEnabled = false;
     this.hpTexture = new THREE.CanvasTexture(this.hpCanvas);
-    const barMat = new THREE.MeshBasicMaterial({
+    this.hpTexture.magFilter = THREE.NearestFilter;
+    this.hpTexture.minFilter = THREE.NearestFilter;
+    const barMat = new THREE.SpriteMaterial({
       map: this.hpTexture,
       transparent: true,
       depthTest: false
     });
-    this.healthBarMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), barMat);
-    this.healthBarMesh.position.y = this.collisionHeight + 0.35;
+    this.healthBarMesh = new THREE.Sprite(barMat);
+    this.healthBarMesh.scale.set(1.5, 0.38, 1);
+    this.healthBarMesh.position.y = this.collisionHeight + 0.45;
     this.healthBarMesh.visible = false;
     this.mesh.add(this.healthBarMesh);
   }
@@ -400,32 +402,57 @@ export class ZombieEntity {
   renderHealthBar() {
     this.ensureHealthBar();
     const ctx = this.hpCtx!;
-    ctx.clearRect(0, 0, 128, 128);
-    const ratio = Math.max(0, this.health / this.maxHealth);
+    ctx.clearRect(0, 0, 256, 64);
+    const ratio = Math.max(0, Math.min(1, this.health / this.maxHealth));
 
-    ctx.beginPath();
-    ctx.arc(64, 64, 46, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 15, 20, 0.78)';
-    ctx.fill();
+    // 1. Pixel-art Red Heart on the left (matching user reference)
+    const px = 4;
+    const ox = 8;
+    const oy = 12;
+    const heart = [
+      '..BB.BB..',
+      '.BRRBRRB.',
+      'BRWRRRRRB',
+      'BRRRRRRRB',
+      'BRRRRRRRB',
+      '.BRRRRRB.',
+      '..BRRRB..',
+      '...BRB...',
+      '....B....'
+    ];
+    for (let y = 0; y < heart.length; y++) {
+      for (let x = 0; x < heart[y].length; x++) {
+        const ch = heart[y][x];
+        if (ch === '.') continue;
+        ctx.fillStyle = ch === 'B' ? '#111111' : ch === 'W' ? '#ff9aa2' : '#d11226';
+        ctx.fillRect(ox + x * px, oy + y * px, px, px);
+      }
+    }
 
-    ctx.beginPath();
-    ctx.arc(64, 64, 42, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.lineWidth = 10;
-    ctx.stroke();
+    // 2. Pixel-art Horizontal Health Bar with black pixel border & highlight
+    const bx = 56;
+    const by = 14;
+    const bw = 190;
+    const bh = 32;
 
-    ctx.beginPath();
-    ctx.arc(64, 64, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
-    ctx.strokeStyle = ratio > 0.5 ? '#2ed573' : ratio > 0.25 ? '#ffa502' : '#ff4757';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.stroke();
+    // Outer black pixel border (chamfered corners)
+    ctx.fillStyle = '#111111';
+    ctx.fillRect(bx + 4, by, bw - 8, bh);
+    ctx.fillRect(bx, by + 4, bw, bh - 8);
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${Math.ceil(this.health)}`, 64, 64);
+    // Dark inner track
+    ctx.fillStyle = '#1b2216';
+    ctx.fillRect(bx + 4, by + 4, bw - 8, bh - 8);
+
+    // Fill bar (green >50%, amber >25%, red <=25%)
+    const fillW = Math.max(0, Math.round((bw - 8) * ratio));
+    if (fillW > 0) {
+      ctx.fillStyle = ratio > 0.5 ? '#2f8a1e' : ratio > 0.25 ? '#d98a1a' : '#c92a2a';
+      ctx.fillRect(bx + 4, by + 4, fillW, bh - 8);
+      // Pixel highlight
+      ctx.fillStyle = ratio > 0.5 ? '#7bed9f' : ratio > 0.25 ? '#ffd28a' : '#ff8787';
+      ctx.fillRect(bx + 6, by + 6, Math.min(8, fillW), 4);
+    }
 
     this.hpTexture!.needsUpdate = true;
   }
@@ -434,14 +461,14 @@ export class ZombieEntity {
     if (this.isDead) return false;
     // Demons across Levels 1–5 are immune to firearms, knives, and explosions — only the Fantasy Sword can slay them!
     if (this.role === 'demon' && source !== 'sword') {
-      this.hpBarTimer = 2.8;
+      this.hpBarTimer = 5.0;
       this.renderHealthBar();
       if (this.healthBarMesh) this.healthBarMesh.visible = true;
       return false;
     }
     this.health = Math.max(0, this.health - amount);
     this.flinchTimer = 0.16;
-    this.hpBarTimer = 2.8;
+    this.hpBarTimer = 5.0;
     // Briefly alert zombie when damaged (still drops back to wander if escaped >10m out of sight)
     this.isChasing = true;
     this.visionMemoryTimer = 1.8;
@@ -584,7 +611,7 @@ export class ZombieEntity {
   update(
     delta: number,
     playerPos: THREE.Vector3,
-    camQuat: THREE.Quaternion,
+    _camQuat: THREE.Quaternion,
     collision: SpatialCollisionSystem,
     onMeleeHit: (dmg: number, isDemon: boolean) => void,
     onRangedFire: (origin: THREE.Vector3, target: THREE.Vector3, weapon: EnemyWeaponType, level: number) => void,
@@ -593,7 +620,6 @@ export class ZombieEntity {
   ) {
     if (this.hpBarTimer > 0 && this.healthBarMesh) {
       this.hpBarTimer -= delta;
-      this.healthBarMesh.quaternion.copy(camQuat);
       if (this.hpBarTimer <= 0) this.healthBarMesh.visible = false;
     }
 
@@ -646,7 +672,7 @@ export class ZombieEntity {
       // Levels 3–5 Demon hovers in ruins until player enters aggro radius (or attacks it), then breaks free to charge!
       const levelScale = Math.pow(1.25, Math.max(0, this.level - 1));
       const aggroRadius = 22.0 * Math.sqrt(levelScale);
-      if (this.role === 'demon' && this.level >= 3 && (dist <= aggroRadius || this.damageAlertTimer > 0)) {
+      if (this.role === 'demon' && this.level >= 2 && (dist <= aggroRadius || this.damageAlertTimer > 0)) {
         this.isFloatingInRuin = false;
         this.hasBrokenFree = true;
         this.demonCombatState = 'chase';
@@ -860,8 +886,7 @@ export class ZombieEntity {
   destroy(scene: THREE.Scene) {
     scene.remove(this.mesh);
     if (this.healthBarMesh) {
-      (this.healthBarMesh.material as THREE.Material).dispose();
-      this.healthBarMesh.geometry.dispose();
+      this.healthBarMesh.material.dispose();
     }
     if (this.hpTexture) this.hpTexture.dispose();
     for (const m of this.clonedMaterials) m.dispose();
@@ -893,10 +918,21 @@ export class ZombieManager {
 
   // Citizen wave & kill tracking (Total constant = 90: 20 within 50m -> remaining 70 on crossing 50m)
   hordeReady = false;
+  isPaused = false;
   private initialPlayerPos = new THREE.Vector3();
   citizenKillCount = 0;
+  levelCitizenKills = 0;
   spawnedCitizenTotal = 0;
   extraWaveSpawned = false;
+
+  // Progressive 1-decimal scoring (Demons + Protectors total = 1000.0; Time Bonus & No-Citizen Bonus can exceed 1000.0)
+  score = 0;
+  private levelStartScore = 0;
+  private levelScores: number[] = [0, 0, 0, 0, 0];
+  levelElapsedSec = 0;
+  killedProtectorsThisLevel = 0;
+  private protectorBonusAwarded = false;
+  onLevelCompleteUi?: (completedLevel: number, nextLevel: number, isVictory: boolean) => void;
 
   // Ruin 3D model, floating demon tendrils, infinite protector timer & dev HUD
   private ruinMesh: THREE.Object3D | null = null;
@@ -944,10 +980,10 @@ export class ZombieManager {
       const div = document.createElement('div');
       div.id = 'demon-banner';
       div.style.cssText =
-        'position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:10px 22px;border-radius:8px;' +
-        'background:linear-gradient(90deg,rgba(120,10,20,0.92),rgba(40,5,15,0.92));color:#fff;' +
-        'font-family:sans-serif;font-weight:700;font-size:15px;letter-spacing:0.5px;border:1px solid #ff4757;' +
-        'z-index:999;display:none;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,0.6);';
+        'position:fixed;top:62px;left:50%;transform:translateX(-50%);padding:8px 18px;border-radius:0;' +
+        'background:rgba(11,16,8,0.94);color:#b5d477;' +
+        'font-family:"Silkscreen",monospace;font-weight:700;font-size:11px;letter-spacing:0.6px;border:2px solid #536434;' +
+        'z-index:999;display:none;text-align:center;box-shadow:0 4px 0 rgba(0,0,0,0.72);text-transform:uppercase;';
       document.body.appendChild(div);
       this.bannerEl = div;
     }
@@ -956,22 +992,13 @@ export class ZombieManager {
       const dev = document.createElement('div');
       dev.id = 'ruin-dev-hud';
       dev.style.cssText =
-        'position:fixed;bottom:160px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:6px;' +
-        'background:rgba(12,10,16,0.84);border:1px solid rgba(255,71,87,0.38);color:#e2c6cc;' +
-        'font-family:monospace;font-size:11.5px;z-index:997;pointer-events:none;white-space:nowrap;';
+        'position:fixed;bottom:146px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:0;' +
+        'background:rgba(11,16,8,0.90);border:2px solid #536434;color:#dce6cc;' +
+        'font-family:"Silkscreen",monospace;font-size:10px;z-index:997;pointer-events:none;white-space:nowrap;';
       document.body.appendChild(dev);
       this.ruinDevHudEl = dev;
     }
 
-    const nextBtn = document.getElementById('btn-next-level');
-    if (nextBtn) {
-      nextBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-      nextBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        (nextBtn as HTMLElement).blur();
-        void this.confirmAndLoadNextLevel();
-      });
-    }
     window.addEventListener('keydown', (e) => {
       if (e.code === 'BracketRight') {
         e.preventDefault();
@@ -1005,7 +1032,24 @@ export class ZombieManager {
     };
   }
 
-  private showLevelCompletePrompt(completedLevel: number, nextLevel: number) {
+  private round1(val: number): number {
+    return Math.round(val * 10) / 10;
+  }
+
+  private syncScoreHud() {
+    const el = document.getElementById('score-status');
+    if (el) el.innerText = this.score.toFixed(1);
+    const dEl = document.getElementById('death-score-val');
+    if (dEl) dEl.innerText = this.score.toFixed(1);
+    const dlEl = document.getElementById('death-level-val');
+    if (dlEl) dlEl.innerText = String(this.currentDemonLevel);
+  }
+
+  private showLevelCompletePrompt(
+    completedLevel: number,
+    nextLevel: number,
+    breakdown?: { earned: number; timeBonus: number; pacifistBonus: number; isVictory: boolean }
+  ) {
     this.awaitingNextLevelConfirm = true;
     if (document.pointerLockElement) {
       document.exitPointerLock();
@@ -1013,14 +1057,43 @@ export class ZombieManager {
     const overlay = document.getElementById('level-complete-overlay');
     const titleEl = document.getElementById('lvl-complete-title');
     const subEl = document.getElementById('lvl-complete-sub');
+    const nextBtn = document.getElementById('btn-next-level') as HTMLButtonElement | null;
     const btnLbl = document.getElementById('btn-next-level-label');
-    if (titleEl) titleEl.innerText = `LEVEL ${completedLevel} COMPLETED!`;
-    if (subEl) subEl.innerText = `Ruin energy cleared. Click below or press [Enter] to load Level ${nextLevel}.`;
-    if (btnLbl) btnLbl.innerText = `Start Level ${nextLevel} [Enter]`;
+    const isVictory = Boolean(breakdown?.isVictory);
+
+    if (titleEl) titleEl.innerText = isVictory ? 'ALL 5 LEVELS COMPLETED!' : `LEVEL ${completedLevel} COMPLETED!`;
+    if (subEl) {
+      subEl.innerText = isVictory
+        ? 'You purified every Demon Ruin and saved the city!'
+        : `Ruin energy cleared. Choose Replay, Next Level (Level ${nextLevel}), Restart, or Settings.`;
+    }
+    if (nextBtn) nextBtn.style.display = isVictory ? 'none' : 'inline-flex';
+    if (btnLbl) btnLbl.innerText = `NEXT LEVEL (${nextLevel})`;
+
+    const setVal = (id: string, v: number) => {
+      const e = document.getElementById(id);
+      if (e) e.innerText = v.toFixed(1);
+    };
+    setVal('lvl-earned-val', breakdown?.earned ?? 0);
+    setVal('lvl-time-val', breakdown?.timeBonus ?? 0);
+    setVal('lvl-pacifist-val', breakdown?.pacifistBonus ?? 0);
+    setVal('lvl-total-val', this.score);
+
+    const wiseBox = document.getElementById('lvl-wise-scores-box');
+    if (wiseBox) {
+      wiseBox.style.display = isVictory ? 'grid' : 'none';
+      if (isVictory) {
+        for (let i = 1; i <= 5; i++) {
+          setVal(`lvl-score-${i}`, this.levelScores[i - 1] ?? 0);
+        }
+        setVal('lvl-score-final', this.score);
+      }
+    }
+
     if (overlay) {
       overlay.style.display = 'flex';
-      document.getElementById('btn-next-level')?.focus();
     }
+    this.onLevelCompleteUi?.(completedLevel, nextLevel, isVictory);
   }
 
   /**
@@ -1036,6 +1109,10 @@ export class ZombieManager {
     this.ruinFadeProgress = 0;
     this.activeDemon = null;
     this.spawnedProtectorsThisLevel = 0;
+    this.killedProtectorsThisLevel = 0;
+    this.protectorBonusAwarded = false;
+    this.levelCitizenKills = 0;
+    this.levelElapsedSec = 0;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
@@ -1086,6 +1163,7 @@ export class ZombieManager {
       await nextAnimationFrame();
       this.clearPreviousDemonStage();
       this.currentDemonLevel = targetLevel;
+      this.levelStartScore = this.score;
       this.allDemonsDefeated = false;
 
       updateLoadingProgress(48, `Scouting random Ruin site for Level ${targetLevel}...`);
@@ -1104,6 +1182,7 @@ export class ZombieManager {
       updateLoadingProgress(96, `Deploying Level ${targetLevel} Protectors...`);
       await nextAnimationFrame();
       await hideLoadingScreen();
+      this.syncScoreHud();
       this.refreshDevHud(this.player.position);
     } finally {
       this.isLoadingLevel = false;
@@ -1118,7 +1197,29 @@ export class ZombieManager {
 
   async confirmAndLoadNextLevel() {
     if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
+    const nextLvl = Math.min(5, this.currentDemonLevel + 1);
+    await this.loadDemonStage(nextLvl, false);
+  }
+
+  async replayCurrentLevel() {
+    if (this.isLoadingLevel) return;
+    this.score = this.levelStartScore;
+    this.syncScoreHud();
+    this.inventory.restoreVitalsForReplay();
+    this.player.reviveAtSpawn();
     await this.loadDemonStage(this.currentDemonLevel, false);
+  }
+
+  async restartNewGameFromLevel1() {
+    if (this.isLoadingLevel) return;
+    this.score = 0;
+    this.levelStartScore = 0;
+    this.levelScores = [0, 0, 0, 0, 0];
+    this.citizenKillCount = 0;
+    this.syncScoreHud();
+    this.inventory.resetForNewGame();
+    this.player.reviveAtSpawn();
+    await this.loadDemonStage(1, false);
   }
 
   private refreshDevHud(playerPos: THREE.Vector3) {
@@ -1669,27 +1770,81 @@ export class ZombieManager {
   }
 
   checkDemonDeath(z: ZombieEntity, wasKilled: boolean) {
-    if (wasKilled && z.role === 'citizen') {
+    if (!wasKilled) return;
+    const dist = z.position.distanceTo(this.player.position);
+    this.player.playSpatialSound('zombie_death', dist, z.role === 'demon' ? 0.85 : 0.65, 220);
+
+    if (z.role === 'citizen') {
       this.citizenKillCount++;
+      this.levelCitizenKills++;
+      this.score = Math.max(0, this.round1(this.score - 12.5));
+      this.syncScoreHud();
+      return;
     }
-    if (wasKilled && z.role === 'demon' && z === this.activeDemon) {
+
+    if (z.role === 'protector') {
+      this.killedProtectorsThisLevel++;
+      const lim = getProtectorLimits(this.currentDemonLevel);
+      const protPool = [26.7, 33.3, 40.0, 46.7, 53.3][this.currentDemonLevel - 1] ?? 26.7;
+      if (!this.protectorBonusAwarded) {
+        if (Number.isFinite(lim.maxTotal) && this.killedProtectorsThisLevel >= lim.maxTotal) {
+          this.protectorBonusAwarded = true;
+          this.score = this.round1(this.score + protPool);
+          this.syncScoreHud();
+          this.showBanner(`ALL ${lim.maxTotal} PROTECTORS SLAIN! +${protPool.toFixed(1)} BONUS!`, 3000);
+        }
+      }
+      return;
+    }
+
+    if (z.role === 'demon' && z === this.activeDemon) {
       const completedLevel = this.currentDemonLevel;
       this.activeDemon = null;
       this.ruinFading = true;
-      // Immediately despawn all remaining Necromorph protectors once their Demon master is slain
-      for (let i = this.zombies.length - 1; i >= 0; i--) {
-        if (this.zombies[i].role === 'protector') {
-          this.zombies[i].destroy(this.scene);
-          this.zombies.splice(i, 1);
+      // Trigger dying animation on all remaining Protectors when the Demon falls
+      for (const p of this.zombies) {
+        if (p.role === 'protector' && !p.isDead) {
+          p.takeDamage(p.health + 999, 'sword');
         }
       }
-      this.currentDemonLevel++;
-      if (this.currentDemonLevel <= 5) {
-        this.showLevelCompletePrompt(completedLevel, this.currentDemonLevel);
-      } else {
-        this.allDemonsDefeated = true;
-        this.showBanner('VICTORY! ALL 5 DEMON ZOMBIES ANNIHILATED!', 9000);
+
+      const demonPts = [140.0, 150.0, 160.0, 170.0, 180.0][completedLevel - 1] ?? 140.0;
+      const protPool = [26.7, 33.3, 40.0, 46.7, 53.3][completedLevel - 1] ?? 26.7;
+      let earned = demonPts;
+      // If Protector sweep bonus wasn't already claimed during level, award proportional share (or full on fixed-total sweep)
+      if (!this.protectorBonusAwarded) {
+        const lim = getProtectorLimits(completedLevel);
+        const protEarned = Number.isFinite(lim.maxTotal)
+          ? this.round1(protPool * Math.min(1, this.killedProtectorsThisLevel / Math.max(1, lim.maxTotal)))
+          : this.killedProtectorsThisLevel > 0
+            ? protPool
+            : 0;
+        earned = this.round1(earned + protEarned);
       }
+
+      const parSec = [75, 90, 105, 120, 135][completedLevel - 1] ?? 90;
+      const rawTimeBonus =
+        this.levelElapsedSec <= parSec
+          ? Math.min(35.0, (parSec - this.levelElapsedSec) * 0.5)
+          : -Math.min(25.0, (this.levelElapsedSec - parSec) * 0.25);
+      const timeBonus = this.round1(rawTimeBonus);
+      const pacifistBonus = this.levelCitizenKills === 0 ? 20.0 : 0.0;
+
+      const levelNet = this.round1(earned + timeBonus + pacifistBonus);
+      this.levelScores[completedLevel - 1] = levelNet;
+      this.score = Math.max(0, this.round1(this.score + levelNet));
+      this.syncScoreHud();
+
+      const isVictory = completedLevel >= 5;
+      this.allDemonsDefeated = isVictory;
+      setTimeout(() => {
+        this.showLevelCompletePrompt(completedLevel, Math.min(5, completedLevel + 1), {
+          earned,
+          timeBonus,
+          pacifistBonus,
+          isVictory
+        });
+      }, 2500);
     }
   }
 
@@ -1773,7 +1928,10 @@ export class ZombieManager {
   }
 
   update(delta: number) {
-    if (!this.hordeReady) return;
+    if (!this.hordeReady || this.isPaused) return;
+    if (!this.awaitingNextLevelConfirm && !this.player.isDead) {
+      this.levelElapsedSec += delta;
+    }
     const playerPos = this.player.position;
     const camQuat = this.player.camera.quaternion;
 
@@ -1909,6 +2067,7 @@ export class ZombieManager {
     }
 
     let corpseFrustum: THREE.Frustum | null = null;
+    let closestChaseDist = 999;
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
       z.update(
@@ -1922,12 +2081,16 @@ export class ZombieManager {
             isDemon ? 'Demon Zombie Attack' : z.role === 'protector' ? 'Protector Zombie Attack' : 'Zombie Citizen Attack'
           );
           this.player.screenShake = Math.max(this.player.screenShake, isDemon ? 0.28 : 0.15);
-          this.player.playProceduralTone('knife');
+          this.player.playSpatialSound('zombie_scream', z.position.distanceTo(playerPos), isDemon ? 0.78 : 0.58, 950);
         },
         (origin, target, weapon, level) => this.handleEnemyRangedFire(origin, target, weapon, level),
         this.ruinPos,
         this.ruinDiscovered
       );
+      if (!z.isDead && z.isChasing) {
+        const d = z.position.distanceTo(playerPos);
+        if (d < closestChaseDist) closestChaseDist = d;
+      }
 
       // Keep dead zombie corpses for 30-45s, and NEVER despawn while in the player's sight
       if (z.isDead && z.corpseTimer <= 0) {
@@ -1944,6 +2107,9 @@ export class ZombieManager {
           this.zombies.splice(i, 1);
         }
       }
+    }
+    if (closestChaseDist <= 22) {
+      this.player.playSpatialSound('zombie_sound', closestChaseDist, 0.44, 4200);
     }
   }
 }

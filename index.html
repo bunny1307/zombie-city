@@ -3,7 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Zombie City: The Last Survivor - 3D Map</title>
+  <title>Zombie in the City</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/ui/retro-menu.css" />
   <style>
     * {
       box-sizing: border-box;
@@ -16,7 +20,7 @@
       height: 100%;
       overflow: hidden;
       background-color: #0b0c10;
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      font-family: 'Silkscreen', monospace;
     }
     #game-canvas {
       width: 100%;
@@ -33,22 +37,23 @@
     }
     #hud-top-left {
       position: absolute;
-      top: 16px;
-      left: 16px;
-      min-width: 264px;
-      background: rgba(10, 14, 20, 0.86);
-      border: 1px solid rgba(100, 120, 145, 0.45);
-      border-radius: 8px;
-      padding: 12px 16px;
-      color: #e4e9f0;
-      font-size: 13px;
-      line-height: 1.5;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+      top: 14px;
+      left: 14px;
+      min-width: 280px;
+      background: rgba(11, 16, 8, 0.88);
+      border: 2px solid #536434;
+      border-radius: 0;
+      padding: 10px 12px;
+      color: #e4ebd8;
+      font-family: 'Silkscreen', monospace;
+      font-size: 10px;
+      line-height: 1.65;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.72);
     }
     .vitals-bars {
       margin-top: 8px;
       padding-top: 8px;
-      border-top: 1px solid rgba(120, 140, 165, 0.25);
+      border-top: 2px dashed rgba(83, 100, 52, 0.65);
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -59,39 +64,40 @@
       gap: 8px;
     }
     .vital-label {
-      width: 58px;
-      font-size: 11px;
+      width: 64px;
+      font-size: 9px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: #c8d2de;
+      letter-spacing: 0.5px;
+      color: #c7d5b2;
+      font-family: 'Silkscreen', monospace;
     }
     .vital-track {
       flex: 1;
-      height: 9px;
-      background: rgba(20, 26, 36, 0.95);
-      border: 1px solid rgba(130, 150, 175, 0.35);
-      border-radius: 999px;
+      height: 10px;
+      background: #070a05;
+      border: 1px solid #536434;
+      border-radius: 0;
       overflow: hidden;
     }
     .vital-fill {
       height: 100%;
       width: 100%;
-      border-radius: 999px;
+      border-radius: 0;
       transition: width 0.14s ease-out;
     }
     #health-bar-fill {
-      background: linear-gradient(90deg, #ff4757, #2ed573);
+      background: #4cd137;
     }
     #stamina-bar-fill {
-      background: linear-gradient(90deg, #1e90ff, #70a1ff);
+      background: #54a0ff;
     }
     #energy-bar-fill {
-      background: linear-gradient(90deg, #ff7f50, #ffa502);
+      background: #e1b12c;
     }
     #hud-hotbar-wrap {
       position: absolute;
-      bottom: 18px;
+      bottom: 14px;
       left: 50%;
       transform: translateX(-50%);
       display: flex;
@@ -101,63 +107,65 @@
       pointer-events: none;
     }
     #active-weapon-pill {
-      background: rgba(10, 14, 20, 0.9);
-      border: 1px solid rgba(120, 145, 175, 0.45);
-      border-radius: 999px;
-      padding: 4px 14px;
-      color: #f1f2f6;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.5px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+      background: rgba(11, 16, 8, 0.92);
+      border: 2px solid #536434;
+      border-radius: 0;
+      padding: 4px 12px;
+      color: #b5d477;
+      font-family: 'Silkscreen', monospace;
+      font-size: 10px;
+      font-weight: 400;
+      letter-spacing: 0.4px;
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.7);
     }
     #hud-hotbar {
       display: flex;
-      gap: 5px;
-      background: rgba(10, 14, 20, 0.88);
-      border: 1px solid rgba(100, 120, 145, 0.45);
-      border-radius: 10px;
-      padding: 6px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+      gap: 4px;
+      background: rgba(11, 16, 8, 0.90);
+      border: 2px solid #536434;
+      border-radius: 0;
+      padding: 5px;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.78);
     }
     .hotbar-slot {
       width: 62px;
       height: 58px;
-      border-radius: 7px;
-      background: rgba(24, 30, 42, 0.88);
-      border: 1px solid rgba(105, 125, 150, 0.35);
+      border-radius: 0;
+      background: #12190c;
+      border: 2px solid #2e3b1f;
       position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       padding: 4px 3px 3px;
-      color: #dfe6ef;
+      color: #e4ebd8;
+      font-family: 'Silkscreen', monospace;
       transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
     }
     .hotbar-slot.active {
-      border: 2px solid #ff9f43;
-      background: rgba(54, 44, 24, 0.92);
+      border: 2px solid #9ec24f;
+      background: #2f3b1b;
       transform: translateY(-2px);
-      box-shadow: 0 0 10px rgba(255, 159, 67, 0.4);
+      box-shadow: 0 0 0 1px #b5d477;
     }
     .slot-key {
       position: absolute;
       top: 2px;
-      left: 5px;
-      font-size: 10px;
+      left: 4px;
+      font-size: 9px;
       font-weight: 700;
-      color: #8f9bb0;
-      font-family: monospace;
+      color: #93a776;
+      font-family: 'Silkscreen', monospace;
     }
     .slot-count {
       position: absolute;
       top: 2px;
       right: 4px;
-      font-size: 9px;
+      font-size: 8px;
       font-weight: 700;
-      color: #7bed9f;
-      font-family: monospace;
+      color: #9ec24f;
+      font-family: 'Silkscreen', monospace;
     }
     .slot-icon {
       width: 44px;
@@ -166,8 +174,8 @@
       align-items: center;
       justify-content: center;
       margin-top: 6px;
-      border-radius: 5px;
-      background: radial-gradient(circle, rgba(210, 224, 242, 0.24) 0%, rgba(210, 224, 242, 0.04) 72%, transparent 100%);
+      border-radius: 0;
+      background: rgba(83, 100, 52, 0.16);
     }
     .slot-thumb {
       width: 42px;
@@ -177,15 +185,16 @@
       filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85)) brightness(1.18);
     }
     .slot-name {
-      font-size: 9px;
-      font-weight: 600;
+      font-size: 8px;
+      font-weight: 400;
       max-width: 56px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       text-align: center;
-      margin-top: 1px;
-      color: #c8d3e2;
+      margin-top: 2px;
+      color: #dce6cc;
+      font-family: 'Silkscreen', monospace;
     }
     #pickup-toast {
       display: none !important;
@@ -213,22 +222,25 @@
       transition: box-shadow 0.2s ease;
     }
     .hud-title {
-      font-size: 15px;
+      font-size: 11px;
       font-weight: 700;
-      color: #ff4757;
+      color: #b5d477;
       text-transform: uppercase;
-      letter-spacing: 1px;
+      letter-spacing: 0.8px;
       margin-bottom: 4px;
+      font-family: 'Silkscreen', monospace;
     }
     .hud-badge {
       display: inline-block;
-      padding: 2px 7px;
-      border-radius: 4px;
-      background: #2f3542;
-      color: #7bed9f;
-      font-weight: 600;
-      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 0;
+      background: #536434;
+      border: 1px solid #9ec24f;
+      color: #f6faed;
+      font-weight: 700;
+      font-size: 9px;
       margin-left: 6px;
+      font-family: 'Silkscreen', monospace;
     }
     #hud-crosshair {
       position: absolute;
@@ -258,51 +270,49 @@
     }
     #hud-location-banner {
       position: absolute;
-      top: 16px;
-      right: 16px;
-      max-width: calc(100vw - 340px);
-      background: rgba(12, 16, 22, 0.9);
-      border: 1px solid rgba(255, 71, 87, 0.45);
-      padding: 8px 14px;
-      border-radius: 8px;
-      color: #f1f2f6;
-      font-size: 12px;
-      letter-spacing: 0.8px;
+      top: 14px;
+      right: 156px;
+      max-width: calc(100vw - 490px);
+      background: rgba(11, 16, 8, 0.90);
+      border: 2px solid #536434;
+      padding: 6px 10px;
+      border-radius: 0;
+      color: #b5d477;
+      font-family: 'Silkscreen', monospace;
+      font-size: 9px;
+      letter-spacing: 0.5px;
       text-transform: uppercase;
-      font-weight: 600;
+      font-weight: 400;
       text-align: right;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.7);
     }
     #instructions {
       position: absolute;
-      top: 62px;
-      right: 16px;
-      white-space: nowrap;
-      background: rgba(10, 14, 20, 0.84);
-      border: 1px solid rgba(100, 120, 145, 0.45);
-      border-radius: 8px;
-      padding: 8px 12px;
-      color: #b4c0ce;
-      font-size: 11px;
-      line-height: 1.55;
+      top: 64px;
+      right: 14px;
+      white-space: normal;
+      max-width: min(455px, calc(100vw - 335px));
+      background: rgba(11, 16, 8, 0.88);
+      border: 2px solid #536434;
+      border-radius: 0;
+      padding: 7px 10px;
+      color: #c7d5b2;
+      font-family: 'Silkscreen', monospace;
+      font-size: 8.5px;
+      line-height: 1.75;
       text-align: right;
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.7);
     }
     .key {
       display: inline-block;
-      background: #3a404d;
-      color: #fff;
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-weight: bold;
-      font-family: monospace;
-    }
-    @keyframes zc-spin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
-    @keyframes zc-banner-pop {
-      0% { opacity: 0; transform: translate(-50%, -44%) scale(0.92); }
-      100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      background: #232d16;
+      border: 1px solid #536434;
+      color: #e4ebd8;
+      padding: 0 4px;
+      border-radius: 0;
+      font-weight: 700;
+      font-family: 'Silkscreen', monospace;
+      font-size: 9px;
     }
     #game-loading-screen {
       position: fixed;
@@ -318,123 +328,224 @@
       pointer-events: auto;
       transition: opacity 0.45s ease;
     }
-    .loader-emblem {
-      width: 68px;
-      height: 68px;
-      border-radius: 50%;
-      border: 4px solid rgba(255, 71, 87, 0.22);
-      border-top-color: #ff4757;
-      border-right-color: #70a1ff;
-      animation: zc-spin 0.9s linear infinite;
-      box-shadow: 0 0 28px rgba(255, 71, 87, 0.28);
-    }
-    .loader-title {
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: 4px;
-      text-transform: uppercase;
-      color: #ffffff;
-      text-shadow: 0 4px 18px rgba(255, 71, 87, 0.45);
-    }
-    .loader-bar-wrap {
-      width: 380px;
-      max-width: 84vw;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .loader-bar-track {
-      width: 100%;
-      height: 12px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(130, 155, 190, 0.35);
-      border-radius: 999px;
-      overflow: hidden;
-    }
-    #loading-bar-fill {
-      width: 6%;
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #ff4757, #ffa502, #70a1ff);
-      transition: width 0.2s ease-out;
-    }
-    .loader-meta {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: #b4c2d4;
-      font-family: monospace;
-    }
-    #level-complete-overlay {
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      z-index: 2000;
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-      min-width: 340px;
-      max-width: 90vw;
-      padding: 24px 30px;
-      border-radius: 14px;
-      background: linear-gradient(155deg, rgba(16, 20, 30, 0.96), rgba(32, 10, 18, 0.96));
-      border: 2px solid #ff4757;
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.85), 0 0 32px rgba(255, 71, 87, 0.25);
-      color: #fff;
-      text-align: center;
-      pointer-events: auto;
-      animation: zc-banner-pop 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    #btn-next-level {
-      margin-top: 4px;
-      padding: 10px 24px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.35);
-      background: linear-gradient(90deg, #ff4757, #ff6b81);
-      color: #fff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.6px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      box-shadow: 0 6px 18px rgba(255, 71, 87, 0.42);
-      transition: transform 0.12s ease, filter 0.12s ease;
-    }
-    #btn-next-level:hover, #btn-next-level:focus-visible {
-      outline: 2px solid #feca57;
-      transform: scale(1.03);
-      filter: brightness(1.08);
-    }
   </style>
 </head>
 <body>
-  <div id="game-loading-screen">
-    <div class="loader-emblem"></div>
-    <div class="loader-title" id="loading-title">Zombie City</div>
-    <div class="loader-bar-wrap">
-      <div class="loader-bar-track"><div id="loading-bar-fill"></div></div>
-      <div class="loader-meta">
-        <span id="loading-asset-text">Initializing WebGL engine &amp; city grid...</span>
-        <span id="loading-pct">5%</span>
-      </div>
+  <!-- 1. Retro Pixel Loading Screen (Same Style & "Zombie in the City" Title) -->
+  <div id="game-loading-screen" class="retro-screen-backdrop" style="display:flex;">
+    <div class="sprite-layer" aria-hidden="true">
+      <img src="/ui/zombie-silhouette.png" alt="" class="sprite sprite-zombie-tl" />
+      <img src="/ui/sword.png" alt="" class="sprite sprite-sword-tr" />
+      <img src="/ui/zombie-hand-left.png" alt="" class="sprite sprite-hand-bl" />
+      <img src="/ui/zombie-hand-right.png" alt="" class="sprite sprite-hand-br" />
+      <img src="/ui/dead-trees.png" alt="" class="sprite sprite-trees-bottom" />
     </div>
+    <main class="screen-container">
+      <header class="arched-header">
+        <svg class="arched-title-svg" viewBox="0 0 860 118" aria-label="Zombie in the City">
+          <defs><path id="titleArchLoad" d="M 35,106 Q 430,18 825,106" fill="none" /></defs>
+          <text class="arched-title-text" text-anchor="middle"><textPath href="#titleArchLoad" startOffset="50%">ZOMBIE IN THE CITY</textPath></text>
+        </svg>
+      </header>
+      <div class="retro-loader-box">
+        <div id="loading-title" style="font-size:0.85rem;color:#b5d477;letter-spacing:0.12em;text-align:center;">ZOMBIE IN THE CITY</div>
+        <div class="retro-loader-track"><div id="loading-bar-fill" class="retro-loader-fill"></div></div>
+        <div class="retro-loader-meta">
+          <span id="loading-asset-text">Initializing WebGL engine &amp; city grid...</span>
+          <span id="loading-pct">5%</span>
+        </div>
+      </div>
+    </main>
   </div>
-  <div id="level-complete-overlay">
-    <div id="lvl-complete-title" style="font-size:22px;font-weight:800;letter-spacing:1.5px;color:#2ed573;text-transform:uppercase;">Level 1 Completed!</div>
-    <div id="lvl-complete-sub" style="font-size:13px;color:#d6e0ec;">The Ruin energy has dissipated. Click below or press [Enter] to load Level 2.</div>
-    <button id="btn-next-level" type="button"><span>&#9654;</span><span id="btn-next-level-label">Start Level 2 [Enter]</span></button>
+
+  <!-- 2. Retro Pixel Main / Pause Menu Overlay -->
+  <div id="retro-menu-overlay" class="retro-screen-backdrop live-bg">
+    <div class="sprite-layer" aria-hidden="true">
+      <img src="/ui/zombie-silhouette.png" alt="" class="sprite sprite-zombie-tl" />
+      <img src="/ui/sword.png" alt="" class="sprite sprite-sword-tr" />
+      <img src="/ui/zombie-hand-left.png" alt="" class="sprite sprite-hand-bl" />
+      <img src="/ui/zombie-hand-right.png" alt="" class="sprite sprite-hand-br" />
+      <img src="/ui/dead-trees.png" alt="" class="sprite sprite-trees-bottom" />
+    </div>
+    <main class="screen-container">
+      <header class="arched-header">
+        <svg class="arched-title-svg" viewBox="0 0 860 118" aria-label="Zombie in the City">
+          <defs><path id="titleArchMenu" d="M 35,106 Q 430,18 825,106" fill="none" /></defs>
+          <text class="arched-title-text" text-anchor="middle"><textPath href="#titleArchMenu" startOffset="50%">ZOMBIE IN THE CITY</textPath></text>
+        </svg>
+      </header>
+      <nav class="menu-stack" aria-label="Main Game Menu">
+        <img src="/ui/rifle-left.png" alt="" class="flank-rifle left" />
+        <img src="/ui/rifle-right.png" alt="" class="flank-rifle right" />
+        <button id="btn-menu-new-game" type="button" class="pixel-btn pixel-pill">NEW GAME</button>
+        <button id="btn-menu-resume" type="button" class="pixel-btn pixel-pill" style="display:none;">RESUME</button>
+        <button id="btn-menu-credits" type="button" class="pixel-btn pixel-pill">CREDITS</button>
+        <button id="btn-menu-settings" type="button" class="pixel-btn pixel-pill">SETTINGS</button>
+      </nav>
+    </main>
   </div>
+
+  <!-- 3. Retro Pixel Settings & Controls Overlay -->
+  <div id="retro-settings-overlay" class="retro-screen-backdrop live-bg">
+    <div class="sprite-layer" aria-hidden="true">
+      <img src="/ui/zombie-silhouette.png" alt="" class="sprite sprite-zombie-tl" />
+      <img src="/ui/sword.png" alt="" class="sprite sprite-sword-tr" />
+      <img src="/ui/zombie-hand-left.png" alt="" class="sprite sprite-hand-bl" />
+      <img src="/ui/zombie-hand-right.png" alt="" class="sprite sprite-hand-br" />
+      <img src="/ui/dead-trees.png" alt="" class="sprite sprite-trees-bottom" />
+    </div>
+    <main class="screen-container">
+      <header class="arched-header">
+        <svg class="arched-title-svg" viewBox="0 0 860 118" aria-label="Zombie in the City">
+          <defs><path id="titleArchSet" d="M 35,106 Q 430,18 825,106" fill="none" /></defs>
+          <text class="arched-title-text" text-anchor="middle"><textPath href="#titleArchSet" startOffset="50%">ZOMBIE IN THE CITY</textPath></text>
+        </svg>
+      </header>
+      <section class="pixel-panel settings-panel" aria-label="Game Settings and Controls">
+        <div class="panel-header-bar">
+          <h1 class="panel-heading">Game Settings &amp; Controls</h1>
+          <button type="button" id="btn-settings-close" class="close-x-btn" aria-label="Close Settings">X</button>
+        </div>
+        <div class="audio-row">
+          <span class="setting-label-text">Game Audio</span>
+          <button type="button" id="audioToggleBtn" class="audio-toggle-btn">
+            <span id="audioIcon">[VOL]</span>
+            <span id="audioText">Unmuted (Click to Mute)</span>
+          </button>
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="soundVolume" class="setting-label-text">Sound Volume</label><span id="soundVolumeVal" class="setting-value-text">85%</span></div>
+          <input type="range" id="soundVolume" class="pixel-slider" min="0" max="100" step="1" value="85" />
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="nightBrightness" class="setting-label-text">Night Brightness (-20%..+20%)</label><span id="nightBrightnessVal" class="setting-value-text">50% (+0%)</span></div>
+          <input type="range" id="nightBrightness" class="pixel-slider" min="0" max="100" step="2" value="50" />
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="mouseSens" class="setting-label-text">Mouse Rotation Sensitivity</label><span id="mouseSensVal" class="setting-value-text">1.00x</span></div>
+          <input type="range" id="mouseSens" class="pixel-slider" min="0.20" max="3.00" step="0.05" value="1.00" />
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="touchSens" class="setting-label-text">Touch Rotation Sensitivity</label><span id="touchSensVal" class="setting-value-text">1.20x</span></div>
+          <input type="range" id="touchSens" class="pixel-slider" min="0.20" max="3.00" step="0.05" value="1.20" />
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="adsMultiplier" class="setting-label-text">ADS (Aim) Multiplier</label><span id="adsMultiplierVal" class="setting-value-text">0.55x</span></div>
+          <input type="range" id="adsMultiplier" class="pixel-slider" min="0.20" max="1.20" step="0.05" value="0.55" />
+        </div>
+        <div class="slider-control-group">
+          <div class="slider-label-row"><label for="arrowSpeed" class="setting-label-text">Arrow-Key Turn Speed</label><span id="arrowSpeedVal" class="setting-value-text">1.0x</span></div>
+          <input type="range" id="arrowSpeed" class="pixel-slider" min="0.5" max="2.5" step="0.1" value="1.0" />
+        </div>
+        <div class="inline-option-row">
+          <label for="invertY" class="setting-label-text">Invert Vertical Look (Y-Axis)</label>
+          <input type="checkbox" id="invertY" class="pixel-checkbox" />
+        </div>
+        <div class="inline-option-row">
+          <label for="touchControls" class="setting-label-text">On-Screen Touch Controls</label>
+          <select id="touchControls" class="pixel-select">
+            <option value="auto" selected>Auto</option>
+            <option value="on">Always On</option>
+            <option value="off">Off</option>
+          </select>
+        </div>
+        <div class="settings-footer-btns">
+          <button type="button" id="btn-settings-reset" class="pixel-btn pixel-pill pixel-btn-secondary">Reset Defaults</button>
+          <button type="button" id="btn-settings-apply" class="pixel-btn pixel-pill">Apply &amp; Close</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 4. Retro Pixel Credits Overlay -->
+  <div id="retro-credits-overlay" class="retro-screen-backdrop live-bg">
+    <div class="sprite-layer" aria-hidden="true">
+      <img src="/ui/zombie-silhouette.png" alt="" class="sprite sprite-zombie-tl" />
+      <img src="/ui/sword.png" alt="" class="sprite sprite-sword-tr" />
+      <img src="/ui/zombie-hand-left.png" alt="" class="sprite sprite-hand-bl" />
+      <img src="/ui/zombie-hand-right.png" alt="" class="sprite sprite-hand-br" />
+      <img src="/ui/dead-trees.png" alt="" class="sprite sprite-trees-bottom" />
+    </div>
+    <main class="screen-container">
+      <header class="arched-header">
+        <svg class="arched-title-svg" viewBox="0 0 860 118" aria-label="Zombie in the City">
+          <defs><path id="titleArchCred" d="M 35,106 Q 430,18 825,106" fill="none" /></defs>
+          <text class="arched-title-text" text-anchor="middle"><textPath href="#titleArchCred" startOffset="50%">ZOMBIE IN THE CITY</textPath></text>
+        </svg>
+      </header>
+      <section class="pixel-panel" aria-label="Scrollable Credits List">
+        <div class="panel-header-bar">
+          <h1 class="panel-heading">Asset Credits (Scroll Down)</h1>
+          <span class="card-tag">CC BY 4.0</span>
+        </div>
+        <div class="credits-scroll-box" id="credits-scroll-list" tabindex="0"></div>
+      </section>
+      <div class="subpage-actions">
+        <button type="button" id="btn-credits-back" class="pixel-btn pixel-pill pixel-btn-sm">BACK</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- 5. Retro Pixel Level Completion Overlay (Live 3D Background, Mouse-Only Controls) -->
+  <div id="level-complete-overlay" class="retro-screen-backdrop live-bg">
+    <main class="screen-container">
+      <header class="arched-header">
+        <svg class="arched-title-svg" viewBox="0 0 860 118" aria-label="Zombie in the City">
+          <defs><path id="titleArchLvl" d="M 35,106 Q 430,18 825,106" fill="none" /></defs>
+          <text class="arched-title-text" text-anchor="middle"><textPath href="#titleArchLvl" startOffset="50%">ZOMBIE IN THE CITY</textPath></text>
+        </svg>
+      </header>
+      <section class="pixel-panel" style="width:min(560px,92vw);gap:14px;">
+        <div class="panel-header-bar">
+          <h1 class="panel-heading" id="lvl-complete-title" style="color:#b5d477;">LEVEL 1 COMPLETED!</h1>
+          <span class="card-tag" id="lvl-complete-badge">CLEAR</span>
+        </div>
+        <div id="lvl-complete-sub" style="font-size:0.74rem;line-height:1.45;color:#e4ebd8;">Ruin energy dissipated.</div>
+        <div class="score-summary-box" id="lvl-score-summary">
+          <div>Level Score: <b id="lvl-earned-val">0.0</b></div>
+          <div>Time Bonus: <b id="lvl-time-val">0.0</b></div>
+          <div>No-Citizen Bonus: <b id="lvl-pacifist-val">0.0</b></div>
+          <div>Total Score: <b id="lvl-total-val">0.0</b></div>
+        </div>
+        <div class="score-summary-box" id="lvl-wise-scores-box" style="display:none;grid-template-columns:repeat(3,1fr);">
+          <div>LVL 1: <b id="lvl-score-1">0.0</b></div>
+          <div>LVL 2: <b id="lvl-score-2">0.0</b></div>
+          <div>LVL 3: <b id="lvl-score-3">0.0</b></div>
+          <div>LVL 4: <b id="lvl-score-4">0.0</b></div>
+          <div>LVL 5: <b id="lvl-score-5">0.0</b></div>
+          <div>FINAL: <b id="lvl-score-final">0.0</b></div>
+        </div>
+        <div class="level-actions-grid">
+          <button id="btn-replay-level" type="button" class="pixel-btn pixel-pill pixel-btn-secondary">REPLAY LEVEL</button>
+          <button id="btn-next-level" type="button" class="pixel-btn pixel-pill"><span id="btn-next-level-label">NEXT LEVEL</span></button>
+          <button id="btn-restart-game" type="button" class="pixel-btn pixel-pill pixel-btn-secondary">RESTART GAME</button>
+          <button id="btn-level-settings" type="button" class="pixel-btn pixel-pill pixel-btn-secondary">SETTINGS</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 6. Retro Pixel Death Overlay (Live 3D Body on Ground + Hovering "CITY NOT SAVED") -->
+  <div id="death-overlay" class="retro-screen-backdrop live-bg">
+    <section class="pixel-panel death-banner-card">
+      <div class="death-title-text">CITY NOT SAVED</div>
+      <div style="font-size:0.74rem;color:#e4ebd8;">Total Score: <b id="death-score-val" style="color:#b5d477;">0.0</b> | Level <b id="death-level-val" style="color:#b5d477;">1</b></div>
+      <div class="subpage-actions" style="margin-top:4px;">
+        <button id="btn-death-replay" type="button" class="pixel-btn pixel-pill pixel-btn-sm">REPLAY</button>
+        <button id="btn-death-new-game" type="button" class="pixel-btn pixel-pill pixel-btn-sm pixel-btn-secondary">NEW GAME</button>
+      </div>
+    </section>
+  </div>
+
+  <button id="btn-hud-pause" type="button">PAUSE [P]</button>
+
   <canvas id="game-canvas"></canvas>
   <div id="ui-overlay">
     <div id="damage-vignette"></div>
     <div id="hud-top-left">
-      <div class="hud-title">Zombie City <span class="hud-badge" id="camera-mode-badge">TPV</span></div>
+      <div class="hud-title">Zombie in the City <span class="hud-badge" id="camera-mode-badge">TPV</span></div>
       <div>Survivor: <b>Tactical Army Unit</b></div>
+      <div>Score: <b id="score-status" style="color:#b5d477;">0.0</b></div>
       <div>Camera: <span id="cam-status">Third-Person View [V to switch]</span></div>
       <div>Performance: <span id="fps-status" style="color: #7bed9f;">FPS: -- (Uncapped)</span></div>
       <div>Hitboxes: <span id="hitbox-status">OFF [H]</span></div>
@@ -476,7 +587,7 @@
       <span class="key">V</span> FPV/TPV |
       <span class="key">F</span> Light |
       <span class="key">M</span> Mute |
-      <span class="key">O</span> Settings |
+      <span class="key">P</span> Pause |
       <span class="key">T</span> Day/Night |
       <span class="key">H</span> Hitboxes
     </div>

@@ -9,8 +9,8 @@ export function showLoadingScreen(title: string, pct: number, assetText: string)
     screen.style.display = 'flex';
     screen.style.opacity = '1';
   }
-  if (titleEl) {
-    titleEl.innerText = title;
+  if (titleEl && title) {
+    titleEl.textContent = title.toUpperCase();
   }
   updateLoadingProgress(pct, assetText);
 }
@@ -29,8 +29,8 @@ export async function hideLoadingScreen() {
   const screen = document.getElementById('game-loading-screen');
   if (!screen) return;
   updateLoadingProgress(100, 'Deployment ready!');
-  await new Promise((r) => setTimeout(r, 180));
+  await new Promise((r) => setTimeout(r, 150));
   screen.style.opacity = '0';
-  await new Promise((r) => setTimeout(r, 420));
+  await new Promise((r) => setTimeout(r, 320));
   screen.style.display = 'none';
 }

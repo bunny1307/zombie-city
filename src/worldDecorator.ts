@@ -247,6 +247,33 @@ export class WorldDecorator {
       }
       const bounds = new THREE.Box3().setFromObject(grp);
       this.interiorHouses.push({ id: s.id, cx: s.x, cz: s.z, group: grp, bounds });
+      if (this.inventory) {
+        const floorY = s.id === 'abandoned_house' ? 0.94 : this.getGLBHouseFloorY({ cx: s.x, cz: s.z, group: grp, bounds });
+        if (s.id === 'abandoned_house') {
+          await this.inventory.registerPickup('pump_shotgun', new THREE.Vector3(-121.0, 0.94, 24.5), 1, 28);
+          await this.inventory.registerPickup('ammo_9mm_para', new THREE.Vector3(-119.5, 0.94, 25.0), 36, 24);
+          await this.inventory.registerPickup('food_ham', new THREE.Vector3(-122.0, 0.94, 22.0), 3, 30);
+          await this.inventory.registerPickup('food_fish', new THREE.Vector3(-120.0, 0.94, 23.2), 3, 30);
+        } else if (s.id === 'realistic_house_with_interior') {
+          await this.inventory.registerPickup('thompson_smg', new THREE.Vector3(s.x - 1.2, floorY + 0.06, s.z + 1.0), 1, 28);
+          await this.inventory.registerPickup('ammo_45_acp', new THREE.Vector3(s.x + 1.0, floorY + 0.06, s.z - 0.8), 30, 24);
+          await this.inventory.registerPickup('ammo_9mm_para', new THREE.Vector3(s.x - 0.8, floorY + 0.06, s.z - 1.4), 36, 24);
+          await this.inventory.registerPickup('food_fried_meat', new THREE.Vector3(s.x + 0.9, floorY + 0.06, s.z + 1.1), 4, 30);
+          await this.inventory.registerPickup('food_ham', new THREE.Vector3(s.x - 1.4, floorY + 0.06, s.z - 0.4), 3, 30);
+        } else if (s.id === 'house_with_interior') {
+          await this.inventory.registerPickup('m1911_pistol', new THREE.Vector3(s.x - 0.9, floorY + 0.06, s.z + 0.8), 1, 28);
+          await this.inventory.registerPickup('ammo_45_acp', new THREE.Vector3(s.x + 0.8, floorY + 0.06, s.z - 0.8), 30, 24);
+          await this.inventory.registerPickup('ammo_12_gauge', new THREE.Vector3(s.x - 1.1, floorY + 0.06, s.z - 1.0), 12, 24);
+          await this.inventory.registerPickup('food_fish', new THREE.Vector3(s.x + 1.1, floorY + 0.06, s.z + 0.9), 4, 30);
+          await this.inventory.registerPickup('food_fried_ham', new THREE.Vector3(s.x - 0.4, floorY + 0.06, s.z + 1.4), 3, 30);
+        } else {
+          await this.inventory.registerPickup('assault_rifle', new THREE.Vector3(s.x - 1.0, floorY + 0.06, s.z + 0.9), 1, 28);
+          await this.inventory.registerPickup('ammo_556_nato', new THREE.Vector3(s.x + 1.0, floorY + 0.06, s.z - 0.7), 30, 24);
+          await this.inventory.registerPickup('ammo_9mm_para', new THREE.Vector3(s.x - 0.9, floorY + 0.06, s.z - 1.1), 36, 24);
+          await this.inventory.registerPickup('food_ham', new THREE.Vector3(s.x + 0.8, floorY + 0.06, s.z + 1.2), 4, 30);
+          await this.inventory.registerPickup('food_meat', new THREE.Vector3(s.x - 1.2, floorY + 0.06, s.z - 0.2), 3, 30);
+        }
+      }
       if (!bounds.isEmpty()) {
         this.buildingExclusions.push({
           minX: bounds.min.x - 0.5,
@@ -626,8 +653,29 @@ export class WorldDecorator {
       { tpl: 'ammo_556_nato', x: 112.5, y: 0.52, z: -24.5, amount: 30 },
       { tpl: 'ammo_30_06', x: 113.5, y: 0.52, z: -24.5, amount: 16 },
       { tpl: 'ammo_45_acp', x: 94.5, y: 1.44, z: -35.0, amount: 30 },
-      // Near 2BHK Master Nightstand pickup
-      { tpl: 'pistol_9mm', x: -93.4, y: 0.98, z: 54.2, amount: 1 }
+      // Near 2BHK Master Nightstand & House Interior pickups (+100% ammo & weapons)
+      { tpl: 'pistol_9mm', x: -93.4, y: 0.98, z: 54.2, amount: 1 },
+      { tpl: 'thompson_smg', x: -81.4, y: 1.22, z: 62.6, amount: 1 },
+      { tpl: 'kabar_knife', x: -77.2, y: 1.38, z: 60.4, amount: 1 },
+      { tpl: 'ammo_9mm_para', x: -92.8, y: 0.98, z: 55.2, amount: 36 },
+      { tpl: 'ammo_45_acp', x: -89.8, y: 0.84, z: 63.2, amount: 30 },
+      { tpl: 'ammo_12_gauge', x: -78.0, y: 1.38, z: 62.0, amount: 12 },
+      // +100% Extra City Street & Landmark Weapon & Ammo Drops
+      { tpl: 'stg44_rifle', x: tx - 4.2, y: 0.225, z: tz + 15.0, amount: 1 },
+      { tpl: 'ammo_556_nato', x: tx - 3.6, y: 0.225, z: tz + 15.6, amount: 30 },
+      { tpl: 'm1911_pistol', x: tx + 4.4, y: 0.225, z: tz + 15.4, amount: 1 },
+      { tpl: 'ammo_45_acp', x: tx + 2.6, y: 0.225, z: tz + 18.2, amount: 30 },
+      { tpl: 'ppsh_smg', x: 82.0, y: 0.25, z: 35.0, amount: 1 },
+      { tpl: 'ammo_9mm_para', x: 96.5, y: 1.26, z: 34.5, amount: 36 },
+      { tpl: 'pump_shotgun', x: sx - 12.0, y: 0.22, z: sz + 22.0, amount: 1 },
+      { tpl: 'ammo_12_gauge', x: sx - 11.2, y: 0.22, z: sz + 22.4, amount: 12 },
+      { tpl: 'm1_garand', x: 101.0, y: 1.27, z: -39.5, amount: 1 },
+      { tpl: 'ammo_30_06', x: 102.0, y: 1.27, z: -39.5, amount: 24 },
+      { tpl: 'assault_rifle', x: -50.5, y: 0.225, z: 24.0, amount: 1 },
+      { tpl: 'ammo_556_nato', x: -50.5, y: 0.225, z: 60.5, amount: 30 },
+      { tpl: 'ammo_9mm_para', x: 35.5, y: 0.225, z: 10.5, amount: 36 },
+      { tpl: 'ammo_45_acp', x: 14.5, y: 0.225, z: -48.5, amount: 30 },
+      { tpl: 'ammo_12_gauge', x: 54.5, y: 0.225, z: -76.5, amount: 12 }
     ];
 
     await Promise.all(ammoDrops.map(async (a) => {
@@ -883,7 +931,34 @@ export class WorldDecorator {
       { tpl: 'food_fish', x: TOWER_ALPHA_POS.x - 2.0, y: 29.92, z: TOWER_ALPHA_POS.z + 6.0 },
       { tpl: 'food_fried_meat', x: TOWER_ALPHA_POS.x - 5.0, y: 33.54, z: TOWER_ALPHA_POS.z },
       // Police Station (-35) Detective Desk Rations
-      { tpl: 'food_meat', x: 105.2, y: 1.29, z: -37.0 }
+      { tpl: 'food_meat', x: 105.2, y: 1.29, z: -37.0 },
+      // +200% Extra Food Rations across 2BHK House, Hospital, Police, School, Tower Alpha & City Streets
+      { tpl: 'food_ham', x: -77.5, y: 1.38, z: 60.2 },
+      { tpl: 'food_fried_ham', x: -82.0, y: 1.22, z: 62.9 },
+      { tpl: 'food_meat', x: -90.6, y: 0.84, z: 62.6 },
+      { tpl: 'food_fish', x: -85.0, y: 1.23, z: 55.6 },
+      { tpl: 'food_fried_meat', x: -93.0, y: 0.96, z: 55.6 },
+      { tpl: 'food_ham', x: 81.2, y: 0.25, z: 31.8 },
+      { tpl: 'food_fish', x: 81.2, y: 0.25, z: 38.6 },
+      { tpl: 'food_fried_meat', x: 102.5, y: 1.30, z: 27.2 },
+      { tpl: 'food_fried_ham', x: 94.5, y: 1.26, z: 36.2 },
+      { tpl: 'food_meat', x: 92.2, y: 5.18, z: 28.5 },
+      { tpl: 'food_ham', x: 92.2, y: 5.12, z: 35.5 },
+      { tpl: 'food_fish', x: 104.0, y: 1.29, z: -38.5 },
+      { tpl: 'food_fried_ham', x: 101.2, y: 1.27, z: -41.5 },
+      { tpl: 'food_fried_meat', x: 112.0, y: 0.52, z: -26.0 },
+      { tpl: 'food_ham', x: SCHOOL_POS.x - 12.5, y: 0.22, z: SCHOOL_POS.z + 20.5 },
+      { tpl: 'food_fish', x: SCHOOL_POS.x - 10.5, y: 0.22, z: SCHOOL_POS.z + 21.5 },
+      { tpl: 'food_fried_meat', x: TOWER_ALPHA_POS.x + 2.4, y: 0.225, z: TOWER_ALPHA_POS.z + 15.2 },
+      { tpl: 'food_fried_ham', x: TOWER_ALPHA_POS.x - 3.5, y: 0.225, z: TOWER_ALPHA_POS.z + 16.0 },
+      { tpl: 'food_meat', x: TOWER_ALPHA_POS.x - 3.2, y: 1.46, z: TOWER_ALPHA_POS.z + 3.4 },
+      { tpl: 'food_ham', x: TOWER_ALPHA_POS.x - 6.0, y: 4.72, z: TOWER_ALPHA_POS.z - 5.0 },
+      { tpl: 'food_fish', x: TOWER_ALPHA_POS.x - 6.0, y: 8.32, z: TOWER_ALPHA_POS.z + 1.5 },
+      { tpl: 'food_fried_ham', x: -51.5, y: 0.225, z: 23.0 },
+      { tpl: 'food_meat', x: -51.5, y: 0.225, z: 61.5 },
+      { tpl: 'food_ham', x: 55.0, y: 0.225, z: -77.0 },
+      { tpl: 'food_fish', x: 35.0, y: 0.225, z: 10.5 },
+      { tpl: 'food_fried_meat', x: 14.0, y: 0.225, z: -49.0 }
     ];
 
     await Promise.all(

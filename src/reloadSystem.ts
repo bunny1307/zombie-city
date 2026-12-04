@@ -54,11 +54,11 @@ export class ReloadSystem {
       const wrap = document.createElement('div');
       wrap.id = 'reload-progress-wrap';
       wrap.style.cssText =
-        'position:absolute;top:56%;left:50%;transform:translateX(-50%);width:170px;background:rgba(10,14,20,0.9);border:1px solid rgba(255,159,67,0.75);border-radius:8px;padding:5px 8px;display:none;flex-direction:column;gap:4px;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,0.65);';
+        'position:absolute;top:56%;left:50%;transform:translateX(-50%);width:186px;background:rgba(11,16,8,0.92);border:2px solid #536434;border-radius:0;padding:6px 8px;display:none;flex-direction:column;gap:5px;pointer-events:none;box-shadow:0 3px 0 rgba(0,0,0,0.72);font-family:"Silkscreen",monospace;';
       wrap.innerHTML = `
-        <div id="reload-progress-label" style="font-size:11px;font-weight:700;color:#ffa502;text-align:center;letter-spacing:0.6px;text-transform:uppercase;">RELOADING...</div>
-        <div style="width:100%;height:6px;background:rgba(255,255,255,0.12);border-radius:999px;overflow:hidden;">
-          <div id="reload-progress-fill" style="width:0%;height:100%;background:linear-gradient(90deg,#ff9f43,#2ed573);border-radius:999px;"></div>
+        <div id="reload-progress-label" style="font-size:10px;font-weight:700;color:#b5d477;text-align:center;letter-spacing:0.5px;text-transform:uppercase;">RELOADING...</div>
+        <div style="width:100%;height:7px;background:#070a05;border:1px solid #536434;border-radius:0;overflow:hidden;">
+          <div id="reload-progress-fill" style="width:0%;height:100%;background:#4cd137;border-radius:0;"></div>
         </div>
       `;
       overlay.appendChild(wrap);
@@ -72,8 +72,8 @@ export class ReloadSystem {
       btn.id = 'hud-reload-btn';
       btn.type = 'button';
       btn.style.cssText =
-        'pointer-events:auto;cursor:pointer;background:rgba(20,28,40,0.92);border:1px solid rgba(255,159,67,0.65);color:#ffd28a;font-size:11px;font-weight:700;padding:4px 12px;border-radius:999px;letter-spacing:0.5px;box-shadow:0 3px 10px rgba(0,0,0,0.55);transition:background 0.12s,transform 0.1s;';
-      btn.innerText = '🔄 RELOAD [R]';
+        'pointer-events:auto;cursor:pointer;background:#536434;border:2px solid #9ec24f;color:#f6faed;font-family:"Silkscreen",monospace;font-size:10px;font-weight:400;padding:4px 10px;border-radius:0;letter-spacing:0.4px;box-shadow:0 3px 0 rgba(0,0,0,0.72);transition:background 0.12s,transform 0.1s;';
+      btn.innerText = 'RELOAD [R]';
       btn.addEventListener('mousedown', (e) => e.stopPropagation());
       btn.addEventListener('click', (e) => {
         e.stopPropagation();

@@ -40,14 +40,38 @@ export default defineConfig({
           }
           next();
         });
+
+        server.middlewares.use('/sounds', (req, res, next) => {
+          const cleanUrl = decodeURIComponent((req.url || '').split('?')[0]);
+          if (cleanUrl.includes('..')) {
+            next();
+            return;
+          }
+          const filePath = path.resolve(process.cwd(), 'public', 'sounds', '.' + cleanUrl);
+          if (/\.(mp3|wav|ogg)$/i.test(cleanUrl) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+            const stat = fs.statSync(filePath);
+            const mime = cleanUrl.endsWith('.wav') ? 'audio/wav' : cleanUrl.endsWith('.ogg') ? 'audio/ogg' : 'audio/mpeg';
+            res.setHeader('Content-Type', mime);
+            res.setHeader('Content-Length', String(stat.size));
+            res.setHeader('Accept-Ranges', 'bytes');
+            res.setHeader('Cache-Control', 'no-cache');
+            if (req.method === 'HEAD') {
+              res.statusCode = 200;
+              res.end();
+              return;
+            }
+            fs.createReadStream(filePath).pipe(res);
+            return;
+          }
+          next();
+        });
       }
     }
   ],
   build: {
     rollupOptions: {
       input: {
-        main: path.resolve(process.cwd(), 'index.html'),
-        models: path.resolve(process.cwd(), 'models.html')
+        main: path.resolve(process.cwd(), 'index.html')
       }
     }
   },
@@ -55,8 +79,8 @@ export default defineConfig({
     port: 3000,
     open: false,
     watch: {
-      // Ignore large binary .glb assets during user copy/drop operations to prevent Windows EBUSY lock crashes
-      ignored: ['**/public/models/**']
+      // Ignore large binary .glb / audio assets during user copy/drop operations to prevent Windows EBUSY lock crashes
+      ignored: ['**/public/models/**', '**/public/sounds/**']
     }
   }
 });

@@ -291,16 +291,61 @@ export class CityBlockBuildings {
     // Rooftop HVAC unit
     arch.addSolidBox(roofCenterX - 2.4, roofTopY + 0.65, -2.5, 2.0, 1.3, 1.6, GameMaterials.metalRusted);
 
-    // Occasional loot inside select city buildings (ground & upper floors)
-    if (inventory && index % 3 === 0) {
-      const lootTpl = index % 2 === 0 ? 'ammo_9mm_para' : 'food_meat';
-      const lootAmt = index % 2 === 0 ? 18 : 2;
-      void inventory.registerPickup(
-        lootTpl,
-        new THREE.Vector3(spec.x - 3.4, 0.2 + 0.30 + 0.85, spec.z - 3.2),
-        lootAmt,
-        35
-      );
+    // Guaranteed food, ammo, and weapon inside EVERY city building (density +200% food, +100% ammo & weapons)
+    if (inventory) {
+      const weaponPool = [
+        'pistol_9mm',
+        'm1911_pistol',
+        'thompson_smg',
+        'ppsh_smg',
+        'pump_shotgun',
+        'assault_rifle',
+        'stg44_rifle',
+        'm1_garand',
+        'kabar_knife',
+        'nr40_knife',
+        'fantasy_sword',
+        'mk2_grenade'
+      ];
+      const ammoPool = ['ammo_9mm_para', 'ammo_45_acp', 'ammo_12_gauge', 'ammo_556_nato', 'ammo_30_06'];
+      const foodPool = ['food_fried_meat', 'food_ham', 'food_fish', 'food_fried_ham', 'food_meat'];
+
+      const wpnTpl = weaponPool[index % weaponPool.length];
+      const ammoTpl = ammoPool[index % ammoPool.length];
+      const ammoAmt = ammoTpl === 'ammo_12_gauge' ? 12 : ammoTpl === 'ammo_30_06' ? 20 : 30;
+      const foodTplA = foodPool[index % foodPool.length];
+      const foodTplB = foodPool[(index + 2) % foodPool.length];
+      const foodTplC = foodPool[(index + 4) % foodPool.length];
+
+      const groundFloorY = 0.2 + 0.30; // 0.50m slab top
+      if (spec.archetype === 'storefront') {
+        void inventory.registerPickup(wpnTpl, new THREE.Vector3(spec.x - 3.6, groundFloorY + 1.0, spec.z - 2.9), 1, 28);
+        void inventory.registerPickup(foodTplA, new THREE.Vector3(spec.x - 3.6, groundFloorY + 1.0, spec.z - 2.1), 3, 30);
+        void inventory.registerPickup(ammoTpl, new THREE.Vector3(spec.x - 1.6, groundFloorY + 0.05, spec.z - 2.5), ammoAmt, 24);
+        void inventory.registerPickup(foodTplB, new THREE.Vector3(spec.x - 1.6, groundFloorY + 0.05, spec.z + 2.4), 3, 30);
+      } else if (spec.archetype === 'warehouse') {
+        void inventory.registerPickup(wpnTpl, new THREE.Vector3(spec.x - 3.8, groundFloorY + 1.1, spec.z + 2.9), 1, 28);
+        void inventory.registerPickup(foodTplA, new THREE.Vector3(spec.x - 3.8, groundFloorY + 1.1, spec.z + 3.5), 3, 30);
+        void inventory.registerPickup(ammoTpl, new THREE.Vector3(spec.x - 2.2, groundFloorY + 0.05, spec.z - 2.8), ammoAmt, 24);
+        void inventory.registerPickup(foodTplB, new THREE.Vector3(spec.x - 2.2, groundFloorY + 0.05, spec.z + 1.8), 3, 30);
+      } else {
+        void inventory.registerPickup(wpnTpl, new THREE.Vector3(spec.x - 3.6, groundFloorY + 0.8, spec.z - 3.2), 1, 28);
+        void inventory.registerPickup(ammoTpl, new THREE.Vector3(spec.x - 2.9, groundFloorY + 0.8, spec.z - 3.2), ammoAmt, 24);
+        void inventory.registerPickup(foodTplA, new THREE.Vector3(spec.x - 3.6, groundFloorY + 0.8, spec.z + 3.2), 3, 30);
+        void inventory.registerPickup(foodTplB, new THREE.Vector3(spec.x - 2.9, groundFloorY + 0.8, spec.z + 3.2), 3, 30);
+      }
+
+      if (spec.floors >= 2) {
+        const f1DeskY = 0.2 + fh + 0.13 + 0.80;
+        const f1Shift = 1 >= setbackFloor ? upperShiftX : 0;
+        void inventory.registerPickup(foodTplC, new THREE.Vector3(spec.x + f1Shift - 3.4, f1DeskY, spec.z - 3.2), 3, 30);
+        void inventory.registerPickup(
+          ammoPool[(index + 1) % ammoPool.length],
+          new THREE.Vector3(spec.x + f1Shift - 3.4, f1DeskY, spec.z + 3.2),
+          ammoAmt,
+          24
+        );
+      }
     }
 
     arch.finalizeMergedMeshes();
