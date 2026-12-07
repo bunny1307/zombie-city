@@ -184,7 +184,9 @@ class GameApp {
     if (this.bgStreamingStarted) return;
     this.bgStreamingStarted = true;
     const yieldFrame = async () => {
-      await new Promise((r) => setTimeout(r, this.isPaused ? 16 : 90));
+      if (!this.isPaused) {
+        await new Promise((r) => setTimeout(r, 90));
+      }
       await nextAnimationFrame();
     };
     const runPhase = async (label: string, fn: () => Promise<void>) => {
