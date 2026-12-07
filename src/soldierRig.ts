@@ -91,7 +91,7 @@ export class AnimatedSoldierRig {
   async load(): Promise<boolean> {
     const loader = new GLTFLoader();
     const draco = new DRACOLoader();
-    draco.setDecoderPath('./draco/');
+    draco.setDecoderPath(new URL('./draco/', window.location.href).href);
     loader.setDRACOLoader(draco);
 
     try {

@@ -306,7 +306,37 @@ export class WorldDecorator {
     const tx = TOWER_ALPHA_POS.x;
     const tz = TOWER_ALPHA_POS.z;
 
-    // 1. Military Gunship on Tower Alpha Rooftop Helipad:
+    // Preload all vehicle/barrier GLBs concurrently so Tower Alpha Tank & 4x4 appear immediately
+    await Promise.all([
+      this.loader.loadById('armored_tank'),
+      this.loader.loadById('tactical_4x4'),
+      this.loader.loadById('military_gunship'),
+      this.loader.loadById('police_cruiser'),
+      this.loader.loadById('barrier_bloody'),
+      this.loader.loadRaw('civilian_cars_pack')
+    ]);
+
+    // 1. Armored Tank & Tactical 4x4 right at Tower Alpha Checkpoint (multi-part compound OBBs)
+    await this.loader.placeOnMap('armored_tank', this.scene, tx - 4.8, 0.225, tz + 25.2, 0.15, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, tx - 4.8, 0.225, tz + 25.2, 0.15, [
+      { center: [0, 0.98, -0.94], size: [3.28, 1.35, 7.00], tag: 'tank_hull' },
+      { center: [1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_l' },
+      { center: [-1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_r' },
+      { center: [0, 2.06, -0.75], size: [2.58, 1.39, 5.52], tag: 'tank_turret' },
+      { center: [0, 1.93, 2.40], size: [0.51, 0.72, 4.07], tag: 'tank_barrel' }
+    ]);
+
+    const humveeParts: { center: [number, number, number]; size: [number, number, number]; tag: string }[] = [
+      { center: [-1.88, 0.65, -0.15], size: [0.82, 1.30, 2.18], tag: 'humvee_hood' },
+      { center: [0.0, 0.90, -0.15], size: [2.98, 1.79, 2.32], tag: 'humvee_cab' },
+      { center: [1.90, 0.975, -0.16], size: [0.78, 1.95, 2.20], tag: 'humvee_rear' }
+    ];
+    await this.loader.placeOnMap('tactical_4x4', this.scene, tx + 5.2, 0.225, tz + 25.0, -0.35, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, tx + 5.2, 0.225, tz + 25.0, -0.35, humveeParts);
+    await this.loader.placeOnMap('tactical_4x4', this.scene, 69, 0.212, 6, Math.PI - 0.2, undefined, 'none');
+    this.loader.addCompoundOBBs(this.player, 69, 0.212, 6, Math.PI - 0.2, humveeParts);
+
+    // 2. Military Gunship on Tower Alpha Rooftop Helipad:
     // Tight multi-part OBBs matching fuselage, stub wings, nose turret, raised tail boom & rotor hub
     await this.loader.placeOnMap('military_gunship', this.scene, tx - 4.2, 36.45, tz - 0.5, -0.4, undefined, 'none');
     this.loader.addCompoundOBBs(this.player, tx - 4.2, 36.45, tz - 0.5, -0.4, [
@@ -317,7 +347,7 @@ export class WorldDecorator {
       { center: [0, 2.35, 1.48], size: [0.75, 0.50, 0.75], tag: 'gunship_rotor_hub' }
     ]);
 
-    // 2. Police Cruisers (tight compound OBBs: low chassis/hood/trunk + cabin + lightbar!)
+    // 3. Police Cruisers (tight compound OBBs: low chassis/hood/trunk + cabin + lightbar!)
     const policeCruiserSpots: [number, number, number, number][] = [
       [79, 0.22, -29, -Math.PI / 2 + 0.18],
       [79, 0.22, -41, -Math.PI / 2 - 0.12],
@@ -375,26 +405,6 @@ export class WorldDecorator {
       await this.loader.placeOnMap('barrier_bloody', this.scene, b.x, b.y, b.z, b.rot, undefined, 'none');
       this.loader.addCompoundOBBs(this.player, b.x, b.y, b.z, b.rot, barrierParts);
     }
-
-    // 3. Armored Tank & Tactical 4x4 (multi-part compound OBBs matching hull, tracks, turret, cannon & humvee hood/cab!)
-    await this.loader.placeOnMap('armored_tank', this.scene, tx - 4.8, 0.225, tz + 25.2, 0.15, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, tx - 4.8, 0.225, tz + 25.2, 0.15, [
-      { center: [0, 0.98, -0.94], size: [3.28, 1.35, 7.00], tag: 'tank_hull' },
-      { center: [1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_l' },
-      { center: [-1.19, 0.60, -0.79], size: [0.54, 1.19, 6.49], tag: 'tank_track_r' },
-      { center: [0, 2.06, -0.75], size: [2.58, 1.39, 5.52], tag: 'tank_turret' },
-      { center: [0, 1.93, 2.40], size: [0.51, 0.72, 4.07], tag: 'tank_barrel' }
-    ]);
-
-    const humveeParts: { center: [number, number, number]; size: [number, number, number]; tag: string }[] = [
-      { center: [-1.88, 0.65, -0.15], size: [0.82, 1.30, 2.18], tag: 'humvee_hood' },
-      { center: [0.0, 0.90, -0.15], size: [2.98, 1.79, 2.32], tag: 'humvee_cab' },
-      { center: [1.90, 0.975, -0.16], size: [0.78, 1.95, 2.20], tag: 'humvee_rear' }
-    ];
-    await this.loader.placeOnMap('tactical_4x4', this.scene, tx + 5.2, 0.225, tz + 25.0, -0.35, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, tx + 5.2, 0.225, tz + 25.0, -0.35, humveeParts);
-    await this.loader.placeOnMap('tactical_4x4', this.scene, 69, 0.212, 6, Math.PI - 0.2, undefined, 'none');
-    this.loader.addCompoundOBBs(this.player, 69, 0.212, 6, Math.PI - 0.2, humveeParts);
 
     // 4. Civilian Cars Pack (exact per-car Lower Body + Upper Cabin compound OBBs computed from scaled vertices!)
     const carsRaw = await this.loader.loadRaw('civilian_cars_pack');
@@ -477,6 +487,20 @@ export class WorldDecorator {
     const tz = TOWER_ALPHA_POS.z;
     const sx = SCHOOL_POS.x;
     const sz = SCHOOL_POS.z;
+
+    // Preload crate & weapon models in parallel so guns & ammo populate without waiting for sequential downloads
+    await Promise.all([
+      this.loader.loadById('prop_army_supply_box'),
+      this.loader.loadById('prop_wooden_weapon_crate'),
+      this.loader.loadRaw('classic_weapons_pack'),
+      this.loader.loadById('weapon_fantasy_sword'),
+      this.loader.loadById('weapon_shotgun'),
+      this.loader.loadById('weapon_pistol_9mm'),
+      this.loader.loadById('weapon_assault_rifle'),
+      this.loader.loadById('ammo_box_general'),
+      this.loader.loadById('ammo_box_45_acp'),
+      this.loader.loadById('ammo_box_556')
+    ]);
 
     // 1. Physical Army Supply Boxes & Wooden Weapon Crates spread across landmarks + street checkpoints
     const crateDrops: { boxId: 'prop_army_supply_box' | 'prop_wooden_weapon_crate'; x: number; y: number; z: number; rot: number; respawn: number; items: { tpl: string; amount: number; dx: number; dz: number }[] }[] = [

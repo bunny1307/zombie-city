@@ -184,54 +184,45 @@ class GameApp {
     if (this.bgStreamingStarted) return;
     this.bgStreamingStarted = true;
     const yieldFrame = async () => {
-      await new Promise((r) => setTimeout(r, this.isPaused ? 16 : 150));
+      await new Promise((r) => setTimeout(r, this.isPaused ? 16 : 90));
       await nextAnimationFrame();
     };
-
-    try {
-      await this.zombieManager.ensureThreatAssetsLoaded();
+    const runPhase = async (label: string, fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        console.warn(`Background streaming warning (${label}):`, err);
+      }
       await yieldFrame();
+    };
 
+    // Prioritize Tanks, Vehicles, Supply Crates & Guns FIRST so they are ready right at Tower Alpha spawn!
+    await runPhase('vehicles', () => this.worldDecorator.placeAllVehicles());
+    await runPhase('weapons', () => this.worldDecorator.placeMilitaryCratesAndWeapons());
+    await runPhase('threats', () => this.zombieManager.ensureThreatAssetsLoaded());
+
+    await runPhase('grass', async () => {
       this.grassSystem = new GrassWorldSystem(this.worldDecorator.buildingExclusions);
       await this.grassSystem.init(this.scene, this.modelLoader);
-      await yieldFrame();
+    });
 
-      await this.worldDecorator.placeInstancedGLBTrees((x, z) => this.grassSystem!.isExcluded(x, z));
-      await yieldFrame();
+    await runPhase('trees', () =>
+      this.worldDecorator.placeInstancedGLBTrees((x, z) => (this.grassSystem ? this.grassSystem.isExcluded(x, z) : false))
+    );
+    await runPhase('torch', () => this.horrorSystem.initTorchAndLensAssets(this.modelLoader));
 
-      await this.horrorSystem.initTorchAndLensAssets(this.modelLoader);
-      await yieldFrame();
-
+    await runPhase('houses', async () => {
       await this.worldDecorator.placeInteriorHouses();
       this.horrorSystem.setInteriorHouses(this.worldDecorator.interiorHouses);
       this.zombieManager.setInteriorHouses(this.worldDecorator.interiorHouses);
-      await yieldFrame();
+    });
 
-      await this.worldDecorator.placeAllVehicles();
-      await yieldFrame();
-
-      await this.worldDecorator.placeMilitaryCratesAndWeapons();
-      await yieldFrame();
-
-      await this.worldDecorator.placePaintingsPostersAndCeramics();
-      await yieldFrame();
-
-      await this.worldDecorator.placeRoomPropsAndArmchairs();
-      await yieldFrame();
-
-      await this.worldDecorator.placeMedicalAndFoodProps();
-      await yieldFrame();
-
-      await this.worldDecorator.placeCC0DoorsWindowsSteps();
-      await yieldFrame();
-
-      await this.worldDecorator.placeCC0InteriorFurnishings();
-      await yieldFrame();
-
-      await this.zombieManager.spawnDeferredRuinAndCoins();
-    } catch (err) {
-      console.warn('Background streaming warning:', err);
-    }
+    await runPhase('art', () => this.worldDecorator.placePaintingsPostersAndCeramics());
+    await runPhase('roomProps', () => this.worldDecorator.placeRoomPropsAndArmchairs());
+    await runPhase('medicalFood', () => this.worldDecorator.placeMedicalAndFoodProps());
+    await runPhase('doorsWindows', () => this.worldDecorator.placeCC0DoorsWindowsSteps());
+    await runPhase('furnishings', () => this.worldDecorator.placeCC0InteriorFurnishings());
+    await runPhase('ruinAndCoins', () => this.zombieManager.spawnDeferredRuinAndCoins());
   }
 
   private hasStartedGame = false;
