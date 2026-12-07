@@ -428,8 +428,19 @@ export class PlayerController {
   }
 
   private setupEventListeners() {
+    const preventScrollKeys = new Set([
+      'Space',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'PageUp',
+      'PageDown'
+    ]);
+
     window.addEventListener('keydown', (e) => {
       if (this.isInputBlocked || this.isDead || this.controlsSettings?.isSettingsOpen) return;
+      if (preventScrollKeys.has(e.code)) e.preventDefault();
       this.keys[e.code] = true;
 
       // Keys 1..9 & 0 strictly select inventory hotbar slots (NEVER teleport!)
@@ -447,7 +458,6 @@ export class PlayerController {
       }
 
       if (e.code === 'Space') {
-        e.preventDefault();
         (document.activeElement as HTMLElement | null)?.blur?.();
         // Upgrade a just-started sword swing (<200ms) into an aerial Jump Attack if Space is pressed together with LMB
         if (
@@ -467,7 +477,7 @@ export class PlayerController {
       } else if (e.code === 'KeyF') {
         this.flashlightOn = !this.flashlightOn;
         this.flashlight.intensity = this.flashlightOn ? 18.0 : 0;
-      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+      } else if (e.code === 'KeyC') {
         this.isCrouching = !this.isCrouching;
       } else if (e.code === 'KeyR') {
         this.tryStartReload();
@@ -479,7 +489,7 @@ export class PlayerController {
     });
 
     window.addEventListener('keyup', (e) => {
-      if (e.code === 'Space') e.preventDefault();
+      if (preventScrollKeys.has(e.code)) e.preventDefault();
       this.keys[e.code] = false;
     });
 
@@ -1455,8 +1465,9 @@ export class PlayerController {
       this.velocity.x = inputDirection.x * moveSpeed + this.jumpAttackLungeVel.x;
       this.velocity.z = inputDirection.z * moveSpeed + this.jumpAttackLungeVel.z;
     } else {
-      this.velocity.x = this.velocity.x * 0.6 + this.jumpAttackLungeVel.x;
-      this.velocity.z = this.velocity.z * 0.6 + this.jumpAttackLungeVel.z;
+      const stopDamping = Math.pow(0.6, delta * 60);
+      this.velocity.x = this.velocity.x * stopDamping + this.jumpAttackLungeVel.x;
+      this.velocity.z = this.velocity.z * stopDamping + this.jumpAttackLungeVel.z;
     }
     if (this.jumpAttackLungeVel.lengthSq() > 0.01) {
       this.jumpAttackLungeVel.multiplyScalar(Math.pow(0.04, delta));

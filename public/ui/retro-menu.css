@@ -666,6 +666,23 @@ body {
   word-break: break-word;
 }
 
+.subpage-shell {
+  width: 100%;
+  min-height: 100%;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+}
+
+.subpage-title {
+  font-size: clamp(0.92rem, 2.1vw, 1.22rem);
+  color: #b5d477;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .subpage-actions {
   display: flex;
   flex-wrap: wrap;
@@ -675,7 +692,7 @@ body {
 }
 
 /* ==========================================================================
-   RESPONSIVE ADJUSTMENTS
+   RESPONSIVE ADJUSTMENTS (INCLUDING 821x462 / 907x510 DESKTOP WINDOWS)
    ========================================================================== */
 
 @media (max-width: 820px) {
@@ -685,6 +702,85 @@ body {
 
   .grid-3 {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 580px) {
+  .screen-container {
+    min-height: 100vh;
+    height: auto;
+    padding: 4px 14px 10px;
+    gap: 4px;
+  }
+
+  .arched-header {
+    margin-bottom: -6px;
+  }
+
+  .arched-title-svg {
+    max-height: 58px;
+  }
+
+  .menu-stack {
+    gap: 8px;
+    max-width: 440px;
+  }
+
+  .pixel-btn {
+    min-width: 205px;
+    padding: 7px 22px;
+    font-size: 0.96rem;
+  }
+
+  .pixel-btn-sm {
+    min-width: 130px;
+    padding: 6px 14px;
+    font-size: 0.74rem;
+  }
+
+  .retro-loader-box {
+    margin-top: 24px;
+    gap: 8px;
+  }
+
+  .subpage-shell {
+    padding: 8px 12px;
+  }
+
+  .pixel-panel,
+  .settings-panel {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .credits-scroll-box {
+    max-height: calc(100vh - 155px);
+  }
+
+  #level-briefing-overlay img {
+    width: 42px !important;
+    height: 42px !important;
+  }
+
+  #level-briefing-overlay .score-summary-box,
+  #retro-controls-overlay .score-summary-box,
+  #upgrades-menu-overlay .score-summary-box {
+    padding: 6px 8px !important;
+    gap: 4px 8px !important;
+    font-size: 0.68rem !important;
+  }
+
+  .flank-rifle {
+    width: 105px;
+    top: 8px;
+  }
+
+  .flank-rifle.left {
+    left: -95px;
+  }
+
+  .flank-rifle.right {
+    right: -95px;
   }
 }
 
@@ -705,7 +801,8 @@ body {
   background-color: #000000;
   color: var(--text-white);
   font-family: var(--font-pixel);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
   pointer-events: auto;
 }
 
