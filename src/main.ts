@@ -16,6 +16,7 @@ import { GrassWorldSystem } from './grassSystem.ts';
 import { InventorySystem } from './inventory.ts';
 import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
 import { renderCreditsList } from './creditsData.ts';
+import { loadSavedGameState, saveGameState, SavedGameState } from './saveSystem.ts';
 
 class GameApp {
   scene: THREE.Scene;
@@ -42,17 +43,18 @@ class GameApp {
   private lastRenderTime = performance.now();
   private fpsAccum = 0;
   private fpsFrames = 0;
-  private auditSummary = 'Validating...';
+  private bgStreamingStarted = false;
+  private briefingCountdownTimer: number | null = null;
+  private briefingCanProceed = false;
+  private saveReady = false;
 
   locationBanner: HTMLElement | null;
   coordsStatus: HTMLElement | null;
-  fpsStatus: HTMLElement | null;
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
     this.locationBanner = document.getElementById('hud-location-banner');
     this.coordsStatus = document.getElementById('coords-status');
-    this.fpsStatus = document.getElementById('fps-status');
 
     // 1. Scene & Camera (Tighter 0.06m near plane prevents point-blank wall clipping)
     this.scene = new THREE.Scene();
@@ -80,11 +82,10 @@ class GameApp {
     this.player = new PlayerController(this.camera, canvas, this.scene, this.collision);
     this.inventory = new InventorySystem(this.scene, this.modelLoader);
     this.player.setInventory(this.inventory);
-    this.inventory.preloadAssets();
     this.zombieManager = new ZombieManager(this.scene, this.collision, this.player, this.inventory, this.modelLoader);
     this.player.zombieManager = this.zombieManager;
 
-    // 5. Environment (Roads, Sidewalks, Grass Ground, Batched Trees, Sky)
+    // 5. Environment (Roads, Sidewalks, Grass Ground, Permanent Night Sky)
     this.environment = new CityEnvironment(this.scene, this.player, this.lightPool);
     this.horrorSystem = new IndoorHorrorSystem(this.scene, this.player, this.environment, this.collision, this.inventory);
     this.horrorSystem.setZombieManager(this.zombieManager);
@@ -96,70 +97,173 @@ class GameApp {
     this.house2bhk = new House2BHKBuilding(this.scene, this.player, this.lightPool);
     this.tower10 = new Tower10Building(this.scene, this.player, this.lightPool);
 
-    // 7. Populate All GLB Assets + 22 Explorable City Buildings + Instanced GLB Grass + Trees + Hitbox Audit
-    showLoadingScreen('ZOMBIE IN THE CITY', 12, 'Loading 22 city buildings, roads, houses & vehicles...');
+    // 7. Critical Boot Only (<20s): starting food, 22 building structures, & nearby citizen zombies
+    showLoadingScreen('ZOMBIE IN THE CITY', 18, 'Preparing starting sector & nearby zombies...');
     renderCreditsList();
     this.setupUiFlow();
     this.worldDecorator = new WorldDecorator(this.scene, this.modelLoader, this.player, this.inventory, this.lightPool);
-    this.worldDecorator
-      .populateAll()
-      .then(async (buildingExclusions) => {
-        updateLoadingProgress(42, 'Generating 3D grass terrain chunks & foliage...');
-        await nextAnimationFrame();
-        this.grassSystem = new GrassWorldSystem(buildingExclusions);
-        await this.grassSystem.init(this.scene, this.modelLoader);
+    this.inventory.onStateMutated = () => this.persistGameStateNow();
+    this.zombieManager.onStateMutated = () => this.persistGameStateNow();
+    window.addEventListener('pagehide', () => this.persistGameStateNow());
+    window.addEventListener('beforeunload', () => this.persistGameStateNow());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.persistGameStateNow();
+    });
+    window.setInterval(() => {
+      if (!this.isPaused) this.persistGameStateNow();
+    }, 1500);
+    void this.runCriticalBoot();
 
-        updateLoadingProgress(60, 'Placing instanced woodland trees & city cover...');
-        await nextAnimationFrame();
-        await this.worldDecorator.placeInstancedGLBTrees((x, z) => this.grassSystem!.isExcluded(x, z));
-
-        updateLoadingProgress(74, 'Configuring horror lighting, lamps, Torch & Lens optics...');
-        await nextAnimationFrame();
-        this.horrorSystem.setCityMetas(this.worldDecorator.cityBuildingMetas);
-        this.horrorSystem.setInteriorHouses(this.worldDecorator.interiorHouses);
-        this.player.setCameraFpvLockCheck(() => this.horrorSystem.checkInsideBuilding(this.player.position));
-        await this.horrorSystem.initTorchAndLensAssets(this.modelLoader);
-
-        updateLoadingProgress(88, 'Spawning citizen zombies & locating Ruin Level 1...');
-        await nextAnimationFrame();
-        await this.zombieManager.initHorde();
-
-        updateLoadingProgress(96, 'Validating spatial collision & hitbox integrity...');
-        await nextAnimationFrame();
-        const audit = this.collision.runAudit(this.player.position);
-        this.auditSummary = `${audit.aabbCount + audit.obbCount} boxes (${audit.invalidCount} invalid)`;
-        const hBadge = document.getElementById('hitbox-status');
-        if (hBadge) hBadge.innerText = `OFF [H] (${this.auditSummary})`;
-        console.log('[Hitbox Audit]', audit);
-
-        await hideLoadingScreen();
-        this.showMainMenu(false);
-      })
-      .catch(async (err) => {
-        console.error('WorldDecorator error:', err);
-        await hideLoadingScreen();
-        this.showMainMenu(false);
-      });
-
-    this.setupTestingHotkeys();
     window.addEventListener('resize', () => this.onWindowResize());
 
     requestAnimationFrame((t) => this.animate(t));
   }
 
+  private async runCriticalBoot() {
+    try {
+      await this.inventory.preloadCriticalAssets();
+      updateLoadingProgress(45, 'Building city blocks & starting plaza...');
+      await nextAnimationFrame();
+
+      await this.worldDecorator.populateCritical();
+      this.horrorSystem.setCityMetas(this.worldDecorator.cityBuildingMetas);
+      this.zombieManager.setCityMetas(this.worldDecorator.cityBuildingMetas);
+      this.player.setCameraFpvLockCheck(() => this.horrorSystem.checkInsideBuilding(this.player.position));
+
+      const saved = loadSavedGameState();
+      if (saved) {
+        this.player.restoreSavedState(saved.player);
+        await this.inventory.restoreSaveSnapshot(saved.inventory);
+        this.horrorSystem.restoreLensState(saved.horror);
+        this.zombieManager.restoreSaveSnapshot(saved.zombie);
+      }
+
+      updateLoadingProgress(75, 'Spawning nearby zombies...');
+      await nextAnimationFrame();
+      await this.zombieManager.initCriticalHorde();
+
+      updateLoadingProgress(100, 'Ready!');
+      await hideLoadingScreen();
+      if (saved) {
+        this.hasSavedGame = true;
+      }
+      void this.startBackgroundWorldStreaming();
+      this.showMainMenu(false);
+    } catch (err) {
+      console.error('Critical boot error:', err);
+      await hideLoadingScreen();
+      void this.startBackgroundWorldStreaming();
+      this.showMainMenu(false);
+    }
+  }
+
+  private persistGameStateNow() {
+    if (!this.saveReady || !this.hasStartedGame) return;
+    const payload: SavedGameState = {
+      v: 1,
+      savedAt: Date.now(),
+      player: {
+        x: this.player.position.x,
+        y: this.player.position.y,
+        z: this.player.position.z,
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+        isFirstPerson: this.player.isFirstPerson,
+        isCrouching: this.player.isCrouching,
+        flashlightOn: this.player.flashlightOn,
+        isDead: this.player.isDead
+      },
+      inventory: this.inventory.exportSaveSnapshot(),
+      horror: this.horrorSystem.exportLensState(),
+      zombie: this.zombieManager.exportSaveSnapshot()
+    };
+    saveGameState(payload);
+  }
+
+  private async startBackgroundWorldStreaming() {
+    if (this.bgStreamingStarted) return;
+    this.bgStreamingStarted = true;
+    const yieldFrame = async () => {
+      await new Promise((r) => setTimeout(r, this.isPaused ? 16 : 150));
+      await nextAnimationFrame();
+    };
+
+    try {
+      await this.zombieManager.ensureThreatAssetsLoaded();
+      await yieldFrame();
+
+      this.grassSystem = new GrassWorldSystem(this.worldDecorator.buildingExclusions);
+      await this.grassSystem.init(this.scene, this.modelLoader);
+      await yieldFrame();
+
+      await this.worldDecorator.placeInstancedGLBTrees((x, z) => this.grassSystem!.isExcluded(x, z));
+      await yieldFrame();
+
+      await this.horrorSystem.initTorchAndLensAssets(this.modelLoader);
+      await yieldFrame();
+
+      await this.worldDecorator.placeInteriorHouses();
+      this.horrorSystem.setInteriorHouses(this.worldDecorator.interiorHouses);
+      this.zombieManager.setInteriorHouses(this.worldDecorator.interiorHouses);
+      await yieldFrame();
+
+      await this.worldDecorator.placeAllVehicles();
+      await yieldFrame();
+
+      await this.worldDecorator.placeMilitaryCratesAndWeapons();
+      await yieldFrame();
+
+      await this.worldDecorator.placePaintingsPostersAndCeramics();
+      await yieldFrame();
+
+      await this.worldDecorator.placeRoomPropsAndArmchairs();
+      await yieldFrame();
+
+      await this.worldDecorator.placeMedicalAndFoodProps();
+      await yieldFrame();
+
+      await this.worldDecorator.placeCC0DoorsWindowsSteps();
+      await yieldFrame();
+
+      await this.worldDecorator.placeCC0InteriorFurnishings();
+      await yieldFrame();
+
+      await this.zombieManager.spawnDeferredRuinAndCoins();
+    } catch (err) {
+      console.warn('Background streaming warning:', err);
+    }
+  }
+
   private hasStartedGame = false;
+  private hasSavedGame = false;
   private isPaused = false;
   private settingsReturnTo: 'menu' | 'level' = 'menu';
 
+  private clearBriefingTimer() {
+    if (this.briefingCountdownTimer !== null) {
+      window.clearInterval(this.briefingCountdownTimer);
+      this.briefingCountdownTimer = null;
+    }
+  }
+
   private showMainMenu(isPauseMenu: boolean) {
+    this.clearBriefingTimer();
+    this.persistGameStateNow();
     const menu = document.getElementById('retro-menu-overlay');
     const resumeBtn = document.getElementById('btn-menu-resume');
     const pauseHudBtn = document.getElementById('btn-hud-pause');
     const credits = document.getElementById('retro-credits-overlay');
+    const controls = document.getElementById('retro-controls-overlay');
     const death = document.getElementById('death-overlay');
+    const upgrades = document.getElementById('upgrades-menu-overlay');
+    const briefing = document.getElementById('level-briefing-overlay');
     if (credits) credits.style.display = 'none';
+    if (controls) controls.style.display = 'none';
     if (death) death.style.display = 'none';
-    if (resumeBtn) resumeBtn.style.display = isPauseMenu ? 'inline-flex' : 'none';
+    if (upgrades) upgrades.style.display = 'none';
+    if (briefing) briefing.style.display = 'none';
+    const canShowResume = isPauseMenu ? this.hasStartedGame : this.hasSavedGame;
+    if (resumeBtn) resumeBtn.style.display = canShowResume ? 'inline-flex' : 'none';
     if (pauseHudBtn) pauseHudBtn.style.display = 'none';
     if (menu) menu.style.display = 'flex';
     this.isPaused = true;
@@ -169,40 +273,147 @@ class GameApp {
   }
 
   private resumeGameplay() {
+    this.clearBriefingTimer();
     const menu = document.getElementById('retro-menu-overlay');
     const credits = document.getElementById('retro-credits-overlay');
+    const controls = document.getElementById('retro-controls-overlay');
     const lvlOverlay = document.getElementById('level-complete-overlay');
     const death = document.getElementById('death-overlay');
+    const upgrades = document.getElementById('upgrades-menu-overlay');
+    const briefing = document.getElementById('level-briefing-overlay');
     const pauseHudBtn = document.getElementById('btn-hud-pause');
     if (menu) menu.style.display = 'none';
     if (credits) credits.style.display = 'none';
+    if (controls) controls.style.display = 'none';
     if (lvlOverlay) lvlOverlay.style.display = 'none';
     if (death) death.style.display = 'none';
+    if (upgrades) upgrades.style.display = 'none';
+    if (briefing) briefing.style.display = 'none';
     if (pauseHudBtn) pauseHudBtn.style.display = 'block';
     this.isPaused = false;
     this.player.isInputBlocked = false;
     this.zombieManager.isPaused = false;
+    this.persistGameStateNow();
   }
 
   private setupUiFlow() {
     const menu = document.getElementById('retro-menu-overlay');
     const credits = document.getElementById('retro-credits-overlay');
+    const controlsOverlay = document.getElementById('retro-controls-overlay');
     const lvlOverlay = document.getElementById('level-complete-overlay');
     const death = document.getElementById('death-overlay');
     const pauseHudBtn = document.getElementById('btn-hud-pause');
 
-    document.getElementById('btn-menu-new-game')?.addEventListener('click', async () => {
+    const briefingOverlay = document.getElementById('level-briefing-overlay');
+    const startBtn = document.getElementById('btn-start-level-briefing') as HTMLButtonElement | null;
+    const bindThumb = (imgId: string, src: string) => {
+      const img = document.getElementById(imgId) as HTMLImageElement | null;
+      if (!img) return;
+      if (src) {
+        img.src = src;
+        img.style.display = 'block';
+      } else {
+        img.style.display = 'none';
+      }
+    };
+    const refreshBriefingThumbs = () => {
+      bindThumb('briefing-img-citizen', this.zombieManager.zombieThumbs.citizen);
+      bindThumb('briefing-img-protector', this.zombieManager.zombieThumbs.protector);
+      bindThumb('briefing-img-demon', this.zombieManager.zombieThumbs.demon);
+    };
+    this.zombieManager.onThreatThumbsReady = refreshBriefingThumbs;
+
+    const showLevelBriefing = (level: number) => {
+      this.clearBriefingTimer();
+      const lvlNumEl = document.getElementById('briefing-level-num');
+      if (lvlNumEl) lvlNumEl.innerText = String(level);
+      refreshBriefingThumbs();
+
+      let remaining = 5;
+      this.briefingCanProceed = false;
+      if (startBtn) {
+        startBtn.disabled = true;
+        startBtn.innerText = `OK (${remaining}s)`;
+      }
+      this.briefingCountdownTimer = window.setInterval(() => {
+        remaining--;
+        if (remaining > 0) {
+          if (startBtn) startBtn.innerText = `OK (${remaining}s)`;
+        } else {
+          this.clearBriefingTimer();
+          this.briefingCanProceed = true;
+          if (startBtn) {
+            startBtn.disabled = false;
+            startBtn.innerText = 'OK';
+          }
+        }
+      }, 1000);
+
       if (menu) menu.style.display = 'none';
-      if (this.hasStartedGame) {
+      if (lvlOverlay) lvlOverlay.style.display = 'none';
+      if (death) death.style.display = 'none';
+      if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+      if (briefingOverlay) briefingOverlay.style.display = 'flex';
+      this.isPaused = true;
+      this.player.isInputBlocked = true;
+      this.zombieManager.isPaused = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+    };
+
+    startBtn?.addEventListener('click', () => {
+      if (!this.briefingCanProceed) return;
+      this.player.preloadAudio();
+      this.resumeGameplay();
+      void this.startBackgroundWorldStreaming();
+    });
+
+    document.getElementById('btn-menu-new-game')?.addEventListener('click', async () => {
+      this.player.preloadAudio();
+      if (menu) menu.style.display = 'none';
+      if (this.hasStartedGame || this.hasSavedGame) {
+        this.horrorSystem.restoreLensState({ hasLensEquipped: false, lensRemainingSec: 0 });
         await this.zombieManager.restartNewGameFromLevel1();
       }
       this.hasStartedGame = true;
-      this.resumeGameplay();
+      this.hasSavedGame = true;
+      this.saveReady = true;
+      this.persistGameStateNow();
+      showLevelBriefing(1);
     });
 
     document.getElementById('btn-menu-resume')?.addEventListener('click', () => {
-      if (!this.hasStartedGame) return;
+      if (!this.hasStartedGame && !this.hasSavedGame) return;
+      this.player.preloadAudio();
+      if (!this.hasStartedGame) {
+        this.hasStartedGame = true;
+        this.saveReady = true;
+        if (menu) menu.style.display = 'none';
+        if (this.player.isDead) {
+          this.isPaused = true;
+          this.player.isInputBlocked = true;
+          this.zombieManager.isPaused = true;
+          this.player.onPlayerDied?.();
+          return;
+        }
+        if (this.zombieManager.awaitingNextLevelConfirm) {
+          this.isPaused = true;
+          this.player.isInputBlocked = true;
+          this.zombieManager.isPaused = true;
+          this.zombieManager.showSavedLevelCompleteOverlay();
+          return;
+        }
+      }
       this.resumeGameplay();
+    });
+
+    document.getElementById('btn-menu-controls')?.addEventListener('click', () => {
+      if (menu) menu.style.display = 'none';
+      if (controlsOverlay) controlsOverlay.style.display = 'flex';
+    });
+
+    document.getElementById('btn-controls-back')?.addEventListener('click', () => {
+      if (controlsOverlay) controlsOverlay.style.display = 'none';
+      this.showMainMenu(this.hasStartedGame && this.isPaused);
     });
 
     document.getElementById('btn-menu-credits')?.addEventListener('click', () => {
@@ -241,12 +452,129 @@ class GameApp {
       this.showMainMenu(true);
     });
 
+    const upgradesOverlay = document.getElementById('upgrades-menu-overlay');
+    const ammoLvl3Popup = document.getElementById('ammo-lvl3-popup');
+    const ammoLvl3GunList = document.getElementById('ammo-lvl3-gun-list');
+    const upgradeConfigs: Array<{ track: 'health' | 'energy' | 'ammo'; level: 1 | 2 | 3; cost: number; label: string }> = [
+      { track: 'health', level: 1, cost: 300, label: 'LVL 1 (+25 HP)' },
+      { track: 'health', level: 2, cost: 500, label: 'LVL 2 (+50 HP)' },
+      { track: 'health', level: 3, cost: 800, label: 'LVL 3 (+75 HP)' },
+      { track: 'energy', level: 1, cost: 300, label: 'LVL 1 (+50% ENG / 20s)' },
+      { track: 'energy', level: 2, cost: 500, label: 'LVL 2 (+80% ENG / 30s)' },
+      { track: 'energy', level: 3, cost: 800, label: 'LVL 3 (+120% ENG / 35s)' },
+      { track: 'ammo', level: 1, cost: 300, label: 'LVL 1 (+50% AMMO)' },
+      { track: 'ammo', level: 2, cost: 500, label: 'LVL 2 (+100% AMMO)' },
+      { track: 'ammo', level: 3, cost: 800, label: 'LVL 3 (INF AMMO GUN)' }
+    ];
+
+    const refreshUpgradesUi = () => {
+      this.inventory.syncCoinsDom();
+      for (const cfg of upgradeConfigs) {
+        const btn = document.getElementById(`btn-upg-${cfg.track}-${cfg.level}`) as HTMLButtonElement | null;
+        if (!btn) continue;
+        const curLvl = this.inventory.upgradeLevels[cfg.track];
+        const isOwned = curLvl >= cfg.level;
+        const isEligible = curLvl === cfg.level - 1;
+        const canAfford = this.inventory.coins >= cfg.cost;
+        btn.disabled = isOwned || !isEligible || !canAfford;
+        btn.classList.toggle('pixel-btn-secondary', !isEligible || isOwned);
+        if (isOwned) {
+          btn.innerText = `${cfg.label} • OWNED`;
+        } else if (!isEligible) {
+          btn.innerText = `${cfg.label} • LOCKED`;
+        } else {
+          btn.innerText = `${cfg.label} • ${cfg.cost} COINS`;
+        }
+      }
+    };
+
+    const openAmmoLvl3GunPopup = () => {
+      if (!ammoLvl3Popup || !ammoLvl3GunList) return;
+      ammoLvl3GunList.innerHTML = '';
+      let foundGun = false;
+      this.inventory.slots.forEach((slotItem, slotIdx) => {
+        if (!slotItem || slotItem.kind !== 'weapon') return;
+        foundGun = true;
+        const gunBtn = document.createElement('button');
+        gunBtn.type = 'button';
+        gunBtn.className = 'pixel-btn pixel-pill pixel-btn-sm';
+        gunBtn.innerText = `${slotItem.name} (Slot ${slotIdx === 9 ? '0' : slotIdx + 1})`;
+        gunBtn.addEventListener('click', () => {
+          if (this.inventory.purchaseUpgrade('ammo', 3, 800, slotIdx)) {
+            ammoLvl3Popup.style.display = 'none';
+            refreshUpgradesUi();
+          }
+        });
+        ammoLvl3GunList.appendChild(gunBtn);
+      });
+      if (!foundGun) {
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.cssText = 'grid-column:span 2;color:#ff6b6b;font-size:0.78rem;';
+        emptyMsg.innerText = 'No guns currently in inventory.';
+        ammoLvl3GunList.appendChild(emptyMsg);
+      }
+      ammoLvl3Popup.style.display = 'block';
+    };
+
+    document.getElementById('btn-ammo-lvl3-cancel')?.addEventListener('click', () => {
+      if (ammoLvl3Popup) ammoLvl3Popup.style.display = 'none';
+    });
+
+    for (const cfg of upgradeConfigs) {
+      document.getElementById(`btn-upg-${cfg.track}-${cfg.level}`)?.addEventListener('click', () => {
+        if (cfg.track === 'ammo' && cfg.level === 3) {
+          openAmmoLvl3GunPopup();
+          return;
+        }
+        if (this.inventory.purchaseUpgrade(cfg.track, cfg.level, cfg.cost)) {
+          refreshUpgradesUi();
+        }
+      });
+    }
+
+    const openUpgradesMenu = () => {
+      if (menu) menu.style.display = 'none';
+      if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+      if (ammoLvl3Popup) ammoLvl3Popup.style.display = 'none';
+      refreshUpgradesUi();
+      if (upgradesOverlay) upgradesOverlay.style.display = 'flex';
+      this.isPaused = true;
+      this.player.isInputBlocked = true;
+      this.zombieManager.isPaused = true;
+      if (document.pointerLockElement) document.exitPointerLock();
+    };
+
+    document.getElementById('btn-upgrades-close')?.addEventListener('click', () => {
+      this.resumeGameplay();
+    });
+
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyP' && this.hasStartedGame && !this.player.isDead && !this.zombieManager.awaitingNextLevelConfirm && !this.player.controlsSettings.isSettingsOpen) {
+      if (!this.hasStartedGame || this.player.isDead || this.zombieManager.awaitingNextLevelConfirm || this.player.controlsSettings.isSettingsOpen) {
+        return;
+      }
+      if (briefingOverlay?.style.display === 'flex') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          if (!this.briefingCanProceed) return;
+          this.player.preloadAudio();
+          this.resumeGameplay();
+          void this.startBackgroundWorldStreaming();
+        }
+        return;
+      }
+      const isUpgradesOpen = upgradesOverlay?.style.display === 'flex';
+      if (e.code === 'KeyP') {
+        if (isUpgradesOpen) return;
         if (this.isPaused) {
           this.resumeGameplay();
         } else {
           this.showMainMenu(true);
+        }
+      } else if (e.code === 'KeyU') {
+        if (isUpgradesOpen) {
+          this.resumeGameplay();
+        } else if (!this.isPaused) {
+          openUpgradesMenu();
         }
       }
     });
@@ -255,25 +583,30 @@ class GameApp {
       this.player.isInputBlocked = true;
       this.zombieManager.isPaused = true;
       if (pauseHudBtn) pauseHudBtn.style.display = 'none';
+      this.persistGameStateNow();
     };
 
     document.getElementById('btn-replay-level')?.addEventListener('click', async () => {
       if (lvlOverlay) lvlOverlay.style.display = 'none';
       await this.zombieManager.replayCurrentLevel();
-      this.resumeGameplay();
+      this.persistGameStateNow();
+      showLevelBriefing(this.zombieManager.currentDemonLevel);
     });
 
     document.getElementById('btn-next-level')?.addEventListener('click', async () => {
       if (lvlOverlay) lvlOverlay.style.display = 'none';
       await this.zombieManager.confirmAndLoadNextLevel();
-      this.resumeGameplay();
+      this.persistGameStateNow();
+      showLevelBriefing(this.zombieManager.currentDemonLevel);
     });
 
     document.getElementById('btn-restart-game')?.addEventListener('click', async () => {
       if (lvlOverlay) lvlOverlay.style.display = 'none';
+      this.horrorSystem.restoreLensState({ hasLensEquipped: false, lensRemainingSec: 0 });
       await this.zombieManager.restartNewGameFromLevel1();
       this.hasStartedGame = true;
-      this.resumeGameplay();
+      this.persistGameStateNow();
+      showLevelBriefing(1);
     });
 
     this.player.onPlayerDied = () => {
@@ -283,38 +616,39 @@ class GameApp {
       if (dScore) dScore.innerText = this.zombieManager.score.toFixed(1);
       if (dLvl) dLvl.innerText = String(this.zombieManager.currentDemonLevel);
       if (death) death.style.display = 'flex';
+      this.persistGameStateNow();
     };
+
+    document.getElementById('btn-death-respawn')?.addEventListener('click', () => {
+      if (death) death.style.display = 'none';
+      this.zombieManager.respawnInCurrentLevel();
+      this.resumeGameplay();
+    });
 
     document.getElementById('btn-death-replay')?.addEventListener('click', async () => {
       if (death) death.style.display = 'none';
       await this.zombieManager.replayCurrentLevel();
-      this.resumeGameplay();
+      this.persistGameStateNow();
+      showLevelBriefing(this.zombieManager.currentDemonLevel);
     });
 
     document.getElementById('btn-death-new-game')?.addEventListener('click', async () => {
       if (death) death.style.display = 'none';
+      this.horrorSystem.restoreLensState({ hasLensEquipped: false, lensRemainingSec: 0 });
       await this.zombieManager.restartNewGameFromLevel1();
       this.hasStartedGame = true;
-      this.resumeGameplay();
+      this.persistGameStateNow();
+      showLevelBriefing(1);
     });
   }
 
-  setupTestingHotkeys() {
-    // Number keys 1-9 & 0 are bound to Inventory slots in PlayerController (no teleportation).
-  }
-
-  updateHUD(actualFps: number) {
+  updateHUD() {
     const x = Math.round(this.player.position.x);
     const y = Math.round(this.player.position.y);
     const z = Math.round(this.player.position.z);
 
     if (this.coordsStatus) {
       this.coordsStatus.innerText = `X: ${x}, Y: ${y}, Z: ${z}`;
-    }
-    if (this.fpsStatus) {
-      const fps = Math.round(actualFps);
-      this.fpsStatus.innerText = `FPS: ${fps} (Uncapped)`;
-      this.fpsStatus.style.color = fps >= 50 ? '#7bed9f' : (fps >= 30 ? '#feca57' : '#ff9f43');
     }
 
     if (this.locationBanner) {
@@ -393,11 +727,37 @@ class GameApp {
     this.fpsAccum += Math.max(elapsedMs, 1);
     this.fpsFrames++;
     if (this.fpsAccum >= 250) {
-      this.updateHUD((this.fpsFrames * 1000) / this.fpsAccum);
+      this.updateHUD();
       this.fpsAccum = 0;
       this.fpsFrames = 0;
     }
   }
 }
 
-(window as unknown as { __gameApp?: GameApp }).__gameApp = new GameApp();
+function isMobileOrTabletDevice(): boolean {
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  if (nav.userAgentData?.mobile) return true;
+  const ua = navigator.userAgent || '';
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i.test(ua)) {
+    return true;
+  }
+  if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+    return true;
+  }
+  if (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse) and (hover: none)').matches
+  ) {
+    return true;
+  }
+  return false;
+}
+
+if (isMobileOrTabletDevice()) {
+  const loadingEl = document.getElementById('game-loading-screen');
+  if (loadingEl) loadingEl.style.display = 'none';
+  const blockEl = document.getElementById('mobile-block-overlay');
+  if (blockEl) blockEl.style.display = 'flex';
+} else {
+  (window as unknown as { __gameApp?: GameApp }).__gameApp = new GameApp();
+}

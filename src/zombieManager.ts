@@ -7,7 +7,9 @@ import { ModelLoader } from './modelLoader.ts';
 import { rigCitizenPrototype, loadZombieMixamoClips } from './citizenRig.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import { SCHOOL_POS } from './buildings/school.ts';
+import { CityBuildingMeta } from './buildings/cityBuildings.ts';
 import { showLoadingScreen, updateLoadingProgress, hideLoadingScreen, nextAnimationFrame } from './loadingUi.ts';
+import type { SavedCoinSpot, SavedGameState, SavedLevelCompleteBreakdown } from './saveSystem.ts';
 
 export type ZombieRole = 'citizen' | 'protector' | 'demon';
 export type EnemyWeaponType = 'none' | 'pistol_rifle' | 'smg_pistol' | 'grenade' | 'demon_spell';
@@ -34,7 +36,6 @@ interface DemonLevelConfig {
 }
 
 const TOTAL_CITIZEN_ZOMBIES = 90;
-const INITIAL_CITIZEN_BATCH = 20;
 const INITIAL_SPAWN_RADIUS_M = 50;
 const RUIN_CITIZEN_EXCLUSION_M = 30;
 const RUIN_PLAYER_TRIGGER_M = 20;
@@ -922,6 +923,8 @@ export class ZombieManager {
   private initialPlayerPos = new THREE.Vector3();
   citizenKillCount = 0;
   levelCitizenKills = 0;
+  private levelCitizenPenalty = 0;
+  zombieThumbs: Record<ZombieRole, string> = { citizen: '', protector: '', demon: '' };
   spawnedCitizenTotal = 0;
   extraWaveSpawned = false;
 
@@ -933,6 +936,12 @@ export class ZombieManager {
   killedProtectorsThisLevel = 0;
   private protectorBonusAwarded = false;
   onLevelCompleteUi?: (completedLevel: number, nextLevel: number, isVictory: boolean) => void;
+  onStateMutated?: () => void;
+  private lastCompleteBreakdown: SavedLevelCompleteBreakdown | null = null;
+  private pendingSavedRuinPos: THREE.Vector3 | null = null;
+  private pendingSavedDemonHp: number | null = null;
+  private pendingSavedCoins: SavedCoinSpot[] | null = null;
+  private coinsReadyForSave = false;
 
   // Ruin 3D model, floating demon tendrils, infinite protector timer & dev HUD
   private ruinMesh: THREE.Object3D | null = null;
@@ -945,11 +954,11 @@ export class ZombieManager {
   private ruinFadeProgress = 0;
   private protectorSpawnTimer = 4.0;
   spawnedProtectorsThisLevel = 0;
-  private hudThrottleAccum = 0;
   private lastSwordNoticeMs = 0;
-  private ruinDevHudEl: HTMLElement | null = null;
   awaitingNextLevelConfirm = false;
   private isLoadingLevel = false;
+  private threatAssetsLoaded = false;
+  private threatAssetsPromise: Promise<void> | null = null;
   energyStrings: THREE.Mesh[] = [];
   private energyStringMat = new THREE.MeshStandardMaterial({
     color: 0x0e0406,
@@ -988,28 +997,7 @@ export class ZombieManager {
       this.bannerEl = div;
     }
 
-    if (!document.getElementById('ruin-dev-hud')) {
-      const dev = document.createElement('div');
-      dev.id = 'ruin-dev-hud';
-      dev.style.cssText =
-        'position:fixed;bottom:146px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:0;' +
-        'background:rgba(11,16,8,0.90);border:2px solid #536434;color:#dce6cc;' +
-        'font-family:"Silkscreen",monospace;font-size:10px;z-index:997;pointer-events:none;white-space:nowrap;';
-      document.body.appendChild(dev);
-      this.ruinDevHudEl = dev;
-    }
-
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'BracketRight') {
-        e.preventDefault();
-        void this.jumpToLevel(3, true);
-        return;
-      }
-      if (e.code === 'BracketLeft') {
-        e.preventDefault();
-        void this.jumpToLevel((this.currentDemonLevel % 5) + 1, true);
-        return;
-      }
       if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp' || e.code === 'ArrowRight') {
         document.getElementById('btn-next-level')?.focus();
@@ -1018,18 +1006,6 @@ export class ZombieManager {
         void this.confirmAndLoadNextLevel();
       }
     });
-
-    // Expose console cheat helpers: typing `level3` or `jumpLevel(3)` jumps straight to that Demon level
-    Object.defineProperty(window, 'level3', {
-      configurable: true,
-      get: () => {
-        void this.jumpToLevel(3, true);
-        return 'Jumping directly to Level 3 (Mixamo Demon Breakout)...';
-      }
-    });
-    (window as unknown as { jumpLevel?: (lvl: number) => void }).jumpLevel = (lvl: number) => {
-      void this.jumpToLevel(lvl, true);
-    };
   }
 
   private round1(val: number): number {
@@ -1043,12 +1019,13 @@ export class ZombieManager {
     if (dEl) dEl.innerText = this.score.toFixed(1);
     const dlEl = document.getElementById('death-level-val');
     if (dlEl) dlEl.innerText = String(this.currentDemonLevel);
+    this.onStateMutated?.();
   }
 
   private showLevelCompletePrompt(
     completedLevel: number,
     nextLevel: number,
-    breakdown?: { earned: number; timeBonus: number; pacifistBonus: number; isVictory: boolean }
+    breakdown?: { earned: number; timeBonus: number; pacifistBonus: number; coinReward: number; isVictory: boolean }
   ) {
     this.awaitingNextLevelConfirm = true;
     if (document.pointerLockElement) {
@@ -1078,6 +1055,8 @@ export class ZombieManager {
     setVal('lvl-time-val', breakdown?.timeBonus ?? 0);
     setVal('lvl-pacifist-val', breakdown?.pacifistBonus ?? 0);
     setVal('lvl-total-val', this.score);
+    const coinRewardEl = document.getElementById('lvl-coin-reward-val');
+    if (coinRewardEl) coinRewardEl.innerText = `+${breakdown?.coinReward ?? 0} COINS`;
 
     const wiseBox = document.getElementById('lvl-wise-scores-box');
     if (wiseBox) {
@@ -1101,6 +1080,11 @@ export class ZombieManager {
    * enemy grenades, and all previous Demon & Protector zombies before starting Level 2..5.
    */
   private clearPreviousDemonStage() {
+    this.coinsReadyForSave = false;
+    this.lastCompleteBreakdown = null;
+    this.pendingSavedCoins = null;
+    this.pendingSavedRuinPos = null;
+    this.pendingSavedDemonHp = null;
     this.clearRuinAndStrings();
     this.ruinPos = null;
     this.ruinPillars = [];
@@ -1112,6 +1096,7 @@ export class ZombieManager {
     this.killedProtectorsThisLevel = 0;
     this.protectorBonusAwarded = false;
     this.levelCitizenKills = 0;
+    this.levelCitizenPenalty = 0;
     this.levelElapsedSec = 0;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
@@ -1146,8 +1131,95 @@ export class ZombieManager {
     }
   }
 
+  private cityBuildingMetas: CityBuildingMeta[] = [];
+  private interiorHouses: { id: string; cx: number; cz: number; group: THREE.Group; bounds: THREE.Box3 }[] = [];
+
+  setCityMetas(metas: CityBuildingMeta[]) {
+    this.cityBuildingMetas = metas;
+  }
+
+  setInteriorHouses(houses: { id: string; cx: number; cz: number; group: THREE.Group; bounds: THREE.Box3 }[]) {
+    this.interiorHouses = houses;
+  }
+
+  /** Spawns 50-coin sets strictly inside houses and buildings (no rooftops or roads), capped at 1,000-2,500 coins per level. */
+  private async spawnLevelCoins() {
+    if (this.pendingSavedCoins && this.pendingSavedCoins.length > 0) {
+      await this.inventory.spawnExactCoinPickups(this.pendingSavedCoins);
+      this.pendingSavedCoins = null;
+      this.coinsReadyForSave = true;
+      return;
+    }
+    this.inventory.clearCoinPickups();
+
+    const COIN_VALUE = 50;
+    const MIN_SETS = 24; // 1,200 coins minimum per level (strictly >= 1,000)
+    const MAX_SETS = 48; // 2,400 coins maximum per level (strictly <= 2,500)
+
+    const indoorSpots: Array<{ x: number; y: number; z: number }> = [
+      // Abandoned House & 2BHK House
+      { x: -121.0, y: 0.94, z: 24.5 },
+      { x: -123.5, y: 4.08, z: 23.0 },
+      { x: -89.8, y: 0.84, z: 63.2 },
+      { x: -81.4, y: 1.22, z: 62.6 },
+      { x: -93.4, y: 0.98, z: 54.2 },
+      // Hospital (+105, +35)
+      { x: 105.0, y: 0.55, z: 35.0 },
+      { x: 96.5, y: 1.26, z: 34.5 },
+      { x: 109.5, y: 0.55, z: 32.0 },
+      // Police Station (+105, -35)
+      { x: 100.5, y: 1.27, z: -42.5 },
+      { x: 105.2, y: 1.27, z: -42.5 },
+      { x: 112.5, y: 0.52, z: -24.5 },
+      // School
+      { x: SCHOOL_POS.x - 4.0, y: 0.55, z: SCHOOL_POS.z },
+      { x: SCHOOL_POS.x + 4.0, y: 0.55, z: SCHOOL_POS.z + 2.0 },
+      // Tower Alpha interior floors
+      { x: TOWER_ALPHA_POS.x - 2.0, y: 0.55, z: TOWER_ALPHA_POS.z + 2.0 },
+      { x: TOWER_ALPHA_POS.x - 2.0, y: 7.75, z: TOWER_ALPHA_POS.z + 2.0 },
+      { x: TOWER_ALPHA_POS.x - 2.0, y: 18.55, z: TOWER_ALPHA_POS.z + 2.0 }
+    ];
+
+    // Add GLB interior houses (realistic_house_with_interior, house_with_interior, living_room_suite, etc.)
+    for (const h of this.interiorHouses) {
+      if (h.id === 'abandoned_house') continue;
+      const hit = this.collision.raycastWorld(new THREE.Vector3(h.cx, 3.2, h.cz), new THREE.Vector3(0, -1, 0), 4.0);
+      const y = hit ? hit.point.y + 0.06 : 0.85;
+      indoorSpots.push({ x: h.cx + (Math.random() - 0.5) * 1.4, y, z: h.cz + (Math.random() - 0.5) * 1.4 });
+    }
+
+    // Add ground-floor and upper-floor interior spots inside all 22 city buildings
+    for (const m of this.cityBuildingMetas) {
+      const cx = (m.minX + m.maxX) * 0.5;
+      const cz = (m.minZ + m.maxZ) * 0.5;
+      indoorSpots.push({ x: cx - 2.0, y: 0.55, z: cz - 2.0 });
+      indoorSpots.push({ x: cx - 2.0, y: 0.55, z: cz + 2.2 });
+      if (m.floors >= 2) {
+        indoorSpots.push({ x: cx - 2.0, y: 0.2 + m.floorHeight + 0.18, z: cz });
+      }
+    }
+
+    const targetSets = Math.min(
+      indoorSpots.length,
+      MIN_SETS + Math.floor(Math.random() * (MAX_SETS - MIN_SETS + 1))
+    );
+
+    let spawnedSets = 0;
+    const shuffledIndoors = [...indoorSpots].sort(() => Math.random() - 0.5);
+    for (let i = 0; i < shuffledIndoors.length && spawnedSets < targetSets; i++) {
+      const spot = shuffledIndoors[i];
+      const hit = this.collision.raycastWorld(new THREE.Vector3(spot.x, spot.y + 1.4, spot.z), new THREE.Vector3(0, -1, 0), 2.4);
+      const y = hit ? hit.point.y + 0.05 : spot.y + 0.05;
+      await this.inventory.registerPickup('coin_stack', new THREE.Vector3(spot.x, y, spot.z), COIN_VALUE, 0);
+      spawnedSets++;
+    }
+    console.log(`[Coins] Spawned ${spawnedSets} coin sets strictly inside houses & buildings (${spawnedSets * COIN_VALUE} coins)`);
+    this.coinsReadyForSave = true;
+  }
+
   private async loadDemonStage(targetLevel: number, teleportNearRuin = false) {
     if (this.isLoadingLevel) return;
+    this.hasExplicitStageLoaded = true;
     this.isLoadingLevel = true;
     const prevLevel = this.currentDemonLevel;
     this.awaitingNextLevelConfirm = false;
@@ -1171,34 +1243,33 @@ export class ZombieManager {
 
       updateLoadingProgress(75, `Raising stone pillars, tendrils & Level ${targetLevel} Demon...`);
       await nextAnimationFrame();
+      await this.ensureThreatAssetsLoaded();
       await this.spawnNextDemonZombie();
+      await this.spawnLevelCoins();
 
       if (teleportNearRuin && this.ruinPos) {
         this.positionPlayerNearRuin(this.ruinPos);
-        this.inventory.selectSlot(3);
-        void this.player.syncEquippedWeapon();
       }
 
       updateLoadingProgress(96, `Deploying Level ${targetLevel} Protectors...`);
       await nextAnimationFrame();
       await hideLoadingScreen();
       this.syncScoreHud();
-      this.refreshDevHud(this.player.position);
     } finally {
       this.isLoadingLevel = false;
     }
-  }
-
-  async jumpToLevel(level: number, teleportNearRuin = true) {
-    const clamped = Math.max(1, Math.min(5, Math.round(level)));
-    if (!this.hordeReady || this.isLoadingLevel) return;
-    await this.loadDemonStage(clamped, teleportNearRuin);
   }
 
   async confirmAndLoadNextLevel() {
     if (!this.awaitingNextLevelConfirm || this.isLoadingLevel) return;
     const nextLvl = Math.min(5, this.currentDemonLevel + 1);
     await this.loadDemonStage(nextLvl, false);
+  }
+
+  respawnInCurrentLevel() {
+    if (this.isLoadingLevel) return;
+    this.inventory.restoreVitalsForReplay();
+    this.player.reviveNearDeathLocation(10);
   }
 
   async replayCurrentLevel() {
@@ -1216,31 +1287,12 @@ export class ZombieManager {
     this.levelStartScore = 0;
     this.levelScores = [0, 0, 0, 0, 0];
     this.citizenKillCount = 0;
+    this.levelCitizenKills = 0;
+    this.levelCitizenPenalty = 0;
     this.syncScoreHud();
     this.inventory.resetForNewGame();
     this.player.reviveAtSpawn();
     await this.loadDemonStage(1, false);
-  }
-
-  private refreshDevHud(playerPos: THREE.Vector3) {
-    if (!this.ruinDevHudEl) return;
-    if (this.allDemonsDefeated) {
-      this.ruinDevHudEl.innerText = `DEV: All 5 Ruins Cleared | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
-      return;
-    }
-    if (this.awaitingNextLevelConfirm) {
-      this.ruinDevHudEl.innerText = `Level ${this.currentDemonLevel - 1} Cleared (Ready for Lvl ${this.currentDemonLevel}/5) | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Citizen Kills: ${this.citizenKillCount}`;
-      return;
-    }
-    const rPos = this.ruinPos;
-    const ruinStr = rPos
-      ? `Ruin Lvl ${this.currentDemonLevel}/5 @ (${Math.round(rPos.x)}, ${Math.round(rPos.z)}) [${
-          Math.max(Math.abs(rPos.x), Math.abs(rPos.z)) > 145 ? 'OUTSIDE CITY' : 'CITY'
-        }, ${Math.round(playerPos.distanceTo(rPos))}m]`
-      : 'Ruin Spawning...';
-    const lim = getProtectorLimits(this.currentDemonLevel);
-    const totalStr = Number.isFinite(lim.maxTotal) ? `/${lim.maxTotal}` : '';
-    this.ruinDevHudEl.innerText = `${ruinStr} | Protectors: ${this.getActiveProtectorCount()}/${lim.maxActive} (Spawned: ${this.spawnedProtectorsThisLevel}${totalStr}) | Citizens: ${this.spawnedCitizenTotal}/${TOTAL_CITIZEN_ZOMBIES} | Kills: ${this.citizenKillCount}`;
   }
 
   private showBanner(html: string, durationMs = 4500) {
@@ -1278,35 +1330,178 @@ export class ZombieManager {
     return new THREE.Vector3(0, 0.25, -32);
   }
 
-  async initHorde() {
-    const [citRes, demRes, protRes, flameRes, protClips, citClips] = await Promise.all([
+  /** Critical boot: loads ONLY citizen zombie model + animations and spawns 10 nearby citizens (no Demon/Protectors/Ruin). */
+  async initCriticalHorde() {
+    const [citRes, citClips] = await Promise.all([
       this.modelLoader.loadRaw('zombie_base'),
-      this.modelLoader.loadById('demon_zombie'),
-      this.modelLoader.loadById('demon_protector'),
-      this.modelLoader.loadById('vfx_flame_ball'),
-      loadZombieMixamoClips('/models/characters/protector_anims.json'),
-      loadZombieMixamoClips('/models/characters/citizen_anims.json')
+      loadZombieMixamoClips('./models/characters/citizen_anims.json')
     ]);
     if (!citRes) {
-      console.error('Failed to load zombie_base (/models/characters/zombie.glb)');
+      console.error('Failed to load zombie_base (./models/characters/zombie.glb)');
       return;
     }
     this.zombieProto = rigCitizenPrototype(citRes.object);
-    this.demonProto = demRes?.object ?? this.zombieProto;
-    this.demonAnims = demRes?.animations ?? [];
-    this.protectorProto = protRes?.object ?? this.zombieProto;
-    this.protectorAnims = protClips.length > 0 ? protClips : (protRes?.animations ?? []);
     this.citizenAnims = citClips;
-    this.flameBallProto = flameRes?.object ?? null;
     this.initialPlayerPos.copy(this.player.position);
+    this.generateZombieThumbnails(['citizen']);
 
-    // Place the Ruin first so citizen zombies strictly avoid its 30m exclusion zone
-    await this.spawnNextDemonZombie();
-
-    // Initial wave: ONLY 20 citizen zombies within 50m radius of the player's start
-    this.spawnZombieCitizensNear(INITIAL_CITIZEN_BATCH, this.initialPlayerPos, 14, INITIAL_SPAWN_RADIUS_M);
+    this.spawnZombieCitizensNear(10, this.initialPlayerPos, 14, 42);
     this.hordeReady = true;
-    this.refreshDevHud(this.player.position);
+  }
+
+  /** Deferred background loading: loads Demon, Protector, Flame Ball, and spawns Ruin + Protectors + indoor coins. */
+  async ensureThreatAssetsLoaded() {
+    if (this.threatAssetsLoaded) return;
+    if (this.threatAssetsPromise) return this.threatAssetsPromise;
+
+    this.threatAssetsPromise = (async () => {
+      const [demRes, protRes, flameRes, protClips] = await Promise.all([
+        this.modelLoader.loadById('demon_zombie'),
+        this.modelLoader.loadById('demon_protector'),
+        this.modelLoader.loadById('vfx_flame_ball'),
+        loadZombieMixamoClips('./models/characters/protector_anims.json')
+      ]);
+      this.demonProto = demRes?.object ?? this.zombieProto;
+      this.demonAnims = demRes?.animations ?? [];
+      this.protectorProto = protRes?.object ?? this.zombieProto;
+      this.protectorAnims = protClips.length > 0 ? protClips : (protRes?.animations ?? []);
+      this.flameBallProto = flameRes?.object ?? null;
+      this.generateZombieThumbnails(['protector', 'demon']);
+      this.threatAssetsLoaded = true;
+      this.onThreatThumbsReady?.();
+    })();
+
+    return this.threatAssetsPromise;
+  }
+
+  public onThreatThumbsReady: (() => void) | null = null;
+  private hasExplicitStageLoaded = false;
+
+  async spawnDeferredRuinAndCoins() {
+    await this.ensureThreatAssetsLoaded();
+    if (this.hasExplicitStageLoaded || this.isLoadingLevel) return;
+    if (!this.awaitingNextLevelConfirm && !this.allDemonsDefeated && !this.activeDemon) {
+      await this.spawnNextDemonZombie(this.pendingSavedRuinPos, this.pendingSavedDemonHp);
+    }
+    this.pendingSavedRuinPos = null;
+    this.pendingSavedDemonHp = null;
+    if (!this.hasExplicitStageLoaded && !this.isLoadingLevel && !this.allDemonsDefeated && !this.awaitingNextLevelConfirm) {
+      await this.spawnLevelCoins();
+    } else if (this.pendingSavedCoins) {
+      await this.inventory.spawnExactCoinPickups(this.pendingSavedCoins);
+      this.pendingSavedCoins = null;
+      this.coinsReadyForSave = true;
+    }
+  }
+
+  exportSaveSnapshot(): SavedGameState['zombie'] {
+    return {
+      currentDemonLevel: this.currentDemonLevel,
+      allDemonsDefeated: this.allDemonsDefeated,
+      awaitingNextLevelConfirm: this.awaitingNextLevelConfirm || this.lastCompleteBreakdown !== null,
+      lastCompleteBreakdown: this.lastCompleteBreakdown ? { ...this.lastCompleteBreakdown } : null,
+      score: this.score,
+      levelStartScore: this.levelStartScore,
+      levelScores: [...this.levelScores],
+      citizenKillCount: this.citizenKillCount,
+      levelCitizenKills: this.levelCitizenKills,
+      levelCitizenPenalty: this.levelCitizenPenalty,
+      levelElapsedSec: this.levelElapsedSec,
+      killedProtectorsThisLevel: this.killedProtectorsThisLevel,
+      protectorBonusAwarded: this.protectorBonusAwarded,
+      ruinPos: this.ruinPos
+        ? { x: this.ruinPos.x, y: this.ruinPos.y, z: this.ruinPos.z }
+        : this.pendingSavedRuinPos
+          ? { x: this.pendingSavedRuinPos.x, y: this.pendingSavedRuinPos.y, z: this.pendingSavedRuinPos.z }
+          : null,
+      activeDemonHp:
+        this.activeDemon && !this.activeDemon.isDead
+          ? this.activeDemon.health
+          : this.pendingSavedDemonHp,
+      remainingCoins: this.coinsReadyForSave ? this.inventory.exportRemainingCoins() : this.pendingSavedCoins
+    };
+  }
+
+  restoreSaveSnapshot(z: SavedGameState['zombie']) {
+    this.currentDemonLevel = Math.max(1, Math.min(5, Math.floor(z.currentDemonLevel || 1)));
+    this.allDemonsDefeated = Boolean(z.allDemonsDefeated);
+    this.awaitingNextLevelConfirm = Boolean(z.awaitingNextLevelConfirm);
+    this.lastCompleteBreakdown = z.lastCompleteBreakdown ? { ...z.lastCompleteBreakdown } : null;
+    this.score = Number.isFinite(z.score) ? z.score : 0;
+    this.levelStartScore = Number.isFinite(z.levelStartScore) ? z.levelStartScore : 0;
+    this.levelScores = Array.isArray(z.levelScores) && z.levelScores.length === 5 ? [...z.levelScores] : [0, 0, 0, 0, 0];
+    this.citizenKillCount = z.citizenKillCount ?? 0;
+    this.levelCitizenKills = z.levelCitizenKills ?? 0;
+    this.levelCitizenPenalty = z.levelCitizenPenalty ?? 0;
+    this.levelElapsedSec = z.levelElapsedSec ?? 0;
+    this.killedProtectorsThisLevel = z.killedProtectorsThisLevel ?? 0;
+    this.protectorBonusAwarded = Boolean(z.protectorBonusAwarded);
+    this.pendingSavedRuinPos = z.ruinPos ? new THREE.Vector3(z.ruinPos.x, z.ruinPos.y, z.ruinPos.z) : null;
+    this.pendingSavedDemonHp = z.activeDemonHp ?? null;
+    this.pendingSavedCoins = Array.isArray(z.remainingCoins) ? z.remainingCoins : null;
+    this.syncScoreHud();
+  }
+
+  showSavedLevelCompleteOverlay() {
+    if (!this.awaitingNextLevelConfirm) return;
+    const b = this.lastCompleteBreakdown;
+    const completed = b?.completedLevel ?? this.currentDemonLevel;
+    const nextLvl = b?.nextLevel ?? Math.min(5, completed + 1);
+    this.showLevelCompletePrompt(completed, nextLvl, {
+      earned: b?.earned ?? 0,
+      timeBonus: b?.timeBonus ?? 0,
+      pacifistBonus: b?.pacifistBonus ?? 0,
+      coinReward: b?.coinReward ?? 0,
+      isVictory: b?.isVictory ?? this.allDemonsDefeated
+    });
+  }
+
+  private generateZombieThumbnails(rolesToRender: ZombieRole[] = ['citizen', 'protector', 'demon']) {
+    try {
+      const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+      renderer.setSize(96, 96);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setClearColor(0x000000, 0);
+
+      const scene = new THREE.Scene();
+      scene.add(new THREE.AmbientLight(0xffffff, 2.2));
+      const key = new THREE.DirectionalLight(0xfff5e4, 2.0);
+      key.position.set(2.0, 3.0, 2.5);
+      scene.add(key);
+
+      const cam = new THREE.PerspectiveCamera(34, 1, 0.05, 500);
+      const map: Record<ZombieRole, THREE.Object3D | null> = {
+        citizen: this.zombieProto,
+        protector: this.protectorProto,
+        demon: this.demonProto
+      };
+
+      for (const role of rolesToRender) {
+        const proto = map[role];
+        if (!proto) continue;
+        const preview = cloneSkinned(proto);
+        preview.rotation.set(0.08, Math.PI * 0.14, 0);
+        preview.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(preview);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        preview.position.sub(center);
+
+        const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+        const dist = (maxDim * 0.62) / Math.tan(THREE.MathUtils.degToRad(17));
+        cam.position.set(0, size.y * 0.12, dist);
+        cam.lookAt(0, size.y * 0.08, 0);
+
+        scene.add(preview);
+        renderer.render(scene, cam);
+        this.zombieThumbs[role] = renderer.domElement.toDataURL('image/png');
+        scene.remove(preview);
+      }
+
+      renderer.dispose();
+    } catch (err) {
+      console.warn('Zombie thumbnail generation skipped:', err);
+    }
   }
 
   private spawnZombieCitizensNear(count: number, center: THREE.Vector3, minDist: number, maxDist: number) {
@@ -1470,13 +1665,16 @@ export class ZombieManager {
     return { demonFloatPos: new THREE.Vector3(cx, floatY, cz), pillars };
   }
 
-  private async placeRuinOnMap(levelScale = 1.0): Promise<{ center: THREE.Vector3; demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] }> {
+  private async placeRuinOnMap(
+    levelScale = 1.0,
+    fixedPos: THREE.Vector3 | null = null
+  ): Promise<{ center: THREE.Vector3; demonFloatPos: THREE.Vector3; pillars: THREE.Vector3[] }> {
     this.clearRuinAndStrings();
     this.ruinDiscovered = false;
     this.ruinFading = false;
     this.ruinFadeProgress = 0;
 
-    const spawnPos = this.pickDistinctDemonSpawn();
+    const spawnPos = fixedPos ? fixedPos.clone() : this.pickDistinctDemonSpawn();
     this.lastDemonPos = spawnPos.clone();
     this.ruinPos = spawnPos.clone();
 
@@ -1621,12 +1819,12 @@ export class ZombieManager {
     this.spawnedProtectorsThisLevel++;
   }
 
-  async spawnNextDemonZombie() {
+  async spawnNextDemonZombie(fixedRuinPos: THREE.Vector3 | null = null, hpOverride: number | null = null) {
     const demProto = this.demonProto ?? this.zombieProto;
     if (!demProto || this.currentDemonLevel > 5) return;
     const cfg = DEMON_LEVELS[this.currentDemonLevel - 1];
     const levelScale = Math.pow(1.25, Math.max(0, cfg.level - 1));
-    const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap(levelScale);
+    const { center: spawnPos, demonFloatPos, pillars } = await this.placeRuinOnMap(levelScale, fixedRuinPos);
     this.protectorSpawnTimer = getProtectorSpawnIntervalSec(cfg.level);
     this.spawnedProtectorsThisLevel = 0;
 
@@ -1641,6 +1839,9 @@ export class ZombieManager {
       cfg.demonWeapon,
       this.demonAnims
     );
+    if (hpOverride !== null && Number.isFinite(hpOverride) && hpOverride > 0) {
+      demon.health = Math.min(demon.maxHealth, hpOverride);
+    }
     demon.isFloatingInRuin = true;
     demon.baseFloatY = demonFloatPos.y;
     this.scene.add(demon.mesh);
@@ -1656,10 +1857,10 @@ export class ZombieManager {
 
     const modeText =
       cfg.level === 5
-        ? `GOD MODE • SWORD ONLY [4] • GRENADES & ${cfg.protectorCount} PROTECTORS`
+        ? `GOD MODE • GLOWING SWORD ONLY • GRENADES & ${cfg.protectorCount} PROTECTORS`
         : cfg.level === 4
-        ? `SWORD ONLY [4] • ARMED & ${cfg.protectorCount} PROTECTORS`
-        : `SLAY WITH GLOWING SWORD [4] • ${cfg.protectorCount} PROTECTORS`;
+        ? `GLOWING SWORD ONLY • ARMED & ${cfg.protectorCount} PROTECTORS`
+        : `SLAY WITH GLOWING SWORD • ${cfg.protectorCount} PROTECTORS`;
     this.showBanner(
       `DEMON ZOMBIE LEVEL ${cfg.level}/5 HAS SPAWNED!<br><span style="font-size:12px;color:#ffa502">${modeText}</span>`,
       5000
@@ -1714,7 +1915,7 @@ export class ZombieManager {
     if (now - this.lastSwordNoticeMs < 2600) return;
     this.lastSwordNoticeMs = now;
     this.showBanner(
-      `LEVEL ${z.level} DEMON IS IMMUNE TO GUNFIRE & KNIVES!<br><span style="font-size:12px;color:#74b9ff">Press [4] to equip the Glowing Fantasy Sword to slay it!</span>`,
+      `LEVEL ${z.level} DEMON IS IMMUNE TO GUNFIRE & KNIVES!<br><span style="font-size:12px;color:#74b9ff">Equip the Glowing Fantasy Sword to slay it!</span>`,
       2800
     );
   }
@@ -1777,8 +1978,14 @@ export class ZombieManager {
     if (z.role === 'citizen') {
       this.citizenKillCount++;
       this.levelCitizenKills++;
-      this.score = Math.max(0, this.round1(this.score - 12.5));
+      const penalty = this.round1(10.0 + (this.citizenKillCount - 1) * 5.0);
+      this.levelCitizenPenalty = this.round1(this.levelCitizenPenalty + penalty);
+      this.score = Math.max(0, this.round1(this.score - penalty));
       this.syncScoreHud();
+      this.showBanner(
+        `DO NOT KILL CITIZEN ZOMBIES! (-${penalty.toFixed(1)} SCORE • ${this.citizenKillCount} killed)`,
+        2600
+      );
       return;
     }
 
@@ -1828,20 +2035,38 @@ export class ZombieManager {
           ? Math.min(35.0, (parSec - this.levelElapsedSec) * 0.5)
           : -Math.min(25.0, (this.levelElapsedSec - parSec) * 0.25);
       const timeBonus = this.round1(rawTimeBonus);
-      const pacifistBonus = this.levelCitizenKills === 0 ? 20.0 : 0.0;
+      const pacifistBonus = this.levelCitizenKills === 0 ? 20.0 : -this.levelCitizenPenalty;
 
-      const levelNet = this.round1(earned + timeBonus + pacifistBonus);
-      this.levelScores[completedLevel - 1] = levelNet;
+      // Positive level net adds earned + timeBonus + pacifistBonus (negative citizen penalties already deducted live on kill)
+      const levelNet = this.round1(earned + timeBonus + (this.levelCitizenKills === 0 ? 20.0 : 0));
+      this.levelScores[completedLevel - 1] = this.round1(levelNet - this.levelCitizenPenalty);
       this.score = Math.max(0, this.round1(this.score + levelNet));
       this.syncScoreHud();
 
+      // Level-completion coin rewards: L1: 200+50%, L2: 250+50%, L3: 300+50%, L4: 400+75%, L5: 500+50%
+      const baseCoins = [200, 250, 300, 400, 500][completedLevel - 1] ?? 200;
+      const pctBonus = completedLevel === 4 ? 0.75 : 0.50;
+      const coinReward = baseCoins + Math.floor(this.inventory.coins * pctBonus);
+      this.inventory.addCoins(coinReward);
+
       const isVictory = completedLevel >= 5;
       this.allDemonsDefeated = isVictory;
+      this.lastCompleteBreakdown = {
+        completedLevel,
+        nextLevel: Math.min(5, completedLevel + 1),
+        earned,
+        timeBonus,
+        pacifistBonus,
+        coinReward,
+        isVictory
+      };
+      this.onStateMutated?.();
       setTimeout(() => {
         this.showLevelCompletePrompt(completedLevel, Math.min(5, completedLevel + 1), {
           earned,
           timeBonus,
           pacifistBonus,
+          coinReward,
           isVictory
         });
       }, 2500);
@@ -1935,10 +2160,10 @@ export class ZombieManager {
     const playerPos = this.player.position;
     const camQuat = this.player.camera.quaternion;
 
-    // Citizen spawn rule: constant 90 total; 20 within 50m initially -> spawn remaining 70 evenly when player crosses 50m radius
+    // Citizen spawn rule: 10 nearby citizens on critical boot -> spawn remaining up to 90 total when player crosses 50m radius
     if (!this.extraWaveSpawned && playerPos.distanceTo(this.initialPlayerPos) > INITIAL_SPAWN_RADIUS_M) {
       this.extraWaveSpawned = true;
-      this.spawnRemainingCitizensEvenly(TOTAL_CITIZEN_ZOMBIES - INITIAL_CITIZEN_BATCH);
+      this.spawnRemainingCitizensEvenly(Math.max(0, TOTAL_CITIZEN_ZOMBIES - this.spawnedCitizenTotal));
     }
 
     // Ruin sight detection (<= 50m + camera frustum + unobstructed LOS including ruin's own mesh) & infinite protector spawner inside 20m
@@ -2002,13 +2227,6 @@ export class ZombieManager {
       this.energyStrings = [];
     }
 
-    this.hudThrottleAccum += delta;
-    if (this.hudThrottleAccum >= 0.25) {
-      this.hudThrottleAccum = 0;
-      this.refreshDevHud(playerPos);
-    }
-
-    // Pulse energy tendrils & slowly dissolve ruin after each level is completed
     if (this.ruinFading) {
       this.ruinFadeProgress = Math.min(1, this.ruinFadeProgress + delta * 0.45);
       const alpha = 1 - this.ruinFadeProgress;

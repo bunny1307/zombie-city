@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 export default defineConfig({
+  base: './',
   plugins: [
     {
       name: 'serve-dynamic-glb-models',

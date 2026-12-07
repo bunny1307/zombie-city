@@ -29,17 +29,9 @@ export interface WalkableGroupEntry {
   entries: WalkableMeshEntry[];
 }
 
-export interface HitboxAuditReport {
-  aabbCount: number;
-  obbCount: number;
-  walkableGroups: number;
-  invalidCount: number;
-  spawnClear: boolean;
-}
-
 /**
  * Spatial-hashed collision engine supporting exact AABBs, rotated OBBs (vehicles/barriers),
- * sub-mesh-culled walkable GLB interiors, and visual wireframe hitbox debugging ([H]).
+ * and sub-mesh-culled walkable GLB interiors.
  */
 export class SpatialCollisionSystem {
   private cellSize = 16;
@@ -50,17 +42,9 @@ export class SpatialCollisionSystem {
   allOBBs: OBBCollider[] = [];
   walkableGroups: WalkableGroupEntry[] = [];
 
-  private debugGroup = new THREE.Group();
-  private debugVisible = false;
-  private debugBuilt = false;
   private raycaster = new THREE.Raycaster();
-  private scene: THREE.Scene;
 
-  constructor(scene: THREE.Scene) {
-    this.scene = scene;
-    this.debugGroup.visible = false;
-    this.scene.add(this.debugGroup);
-  }
+  constructor(_scene: THREE.Scene) {}
 
   private getCellsForBounds(minX: number, maxX: number, minZ: number, maxZ: number): string[] {
     const cx0 = Math.floor(minX / this.cellSize);
@@ -92,7 +76,6 @@ export class SpatialCollisionSystem {
       if (!arr) { arr = []; this.aabbGrid.set(k, arr); }
       arr.push(entry);
     }
-    this.debugBuilt = false;
   }
 
   removeAABBsByTag(tag: string) {
@@ -102,7 +85,6 @@ export class SpatialCollisionSystem {
       if (next.length === 0) this.aabbGrid.delete(k);
       else this.aabbGrid.set(k, next);
     }
-    this.debugBuilt = false;
   }
 
   /**
@@ -136,7 +118,6 @@ export class SpatialCollisionSystem {
       if (!arr) { arr = []; this.obbGrid.set(k, arr); }
       arr.push(entry);
     }
-    this.debugBuilt = false;
   }
 
   addWalkableObject(obj: THREE.Object3D) {
@@ -159,12 +140,10 @@ export class SpatialCollisionSystem {
     });
 
     this.walkableGroups.push({ obj, bounds, entries });
-    this.debugBuilt = false;
   }
 
   removeWalkableObject(obj: THREE.Object3D) {
     this.walkableGroups = this.walkableGroups.filter((g) => g.obj !== obj);
-    this.debugBuilt = false;
   }
 
   queryNearby(x: number, z: number, radius: number): { aabbs: AABBCollider[]; obbs: OBBCollider[] } {
@@ -725,118 +704,5 @@ export class SpatialCollisionSystem {
       return origin.clone().addScaledVector(dir, safeDist);
     }
     return desired;
-  }
-
-  toggleDebugWireframes(): boolean {
-    this.debugVisible = !this.debugVisible;
-    if (this.debugVisible && !this.debugBuilt) {
-      this.rebuildDebugWireframes();
-    }
-    this.debugGroup.visible = this.debugVisible;
-    return this.debugVisible;
-  }
-
-  private rebuildDebugWireframes() {
-    while (this.debugGroup.children.length > 0) {
-      const c = this.debugGroup.children[0];
-      this.debugGroup.remove(c);
-      if (c instanceof THREE.InstancedMesh || c instanceof THREE.Mesh) {
-        c.geometry.dispose();
-        (c.material as THREE.Material).dispose();
-      }
-    }
-
-    const wallMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, wireframe: true });
-    const floorMat = new THREE.MeshBasicMaterial({ color: 0x34c759, wireframe: true });
-    const obbMat = new THREE.MeshBasicMaterial({ color: 0x00d2ff, wireframe: true });
-    const walkableMat = new THREE.MeshBasicMaterial({ color: 0xff9f43, wireframe: true });
-    const unitGeo = new THREE.BoxGeometry(1, 1, 1);
-
-    const wallBoxes: AABBCollider[] = [];
-    const floorBoxes: AABBCollider[] = [];
-    for (const c of this.allAABBs) {
-      const sx = c.max.x - c.min.x;
-      const sy = c.max.y - c.min.y;
-      const sz = c.max.z - c.min.z;
-      const isFloor = sy < 0.55 && (sx > 2 || sz > 2);
-      if (isFloor) floorBoxes.push(c);
-      else wallBoxes.push(c);
-    }
-
-    const dummy = new THREE.Object3D();
-    const buildInstancedAABBs = (list: AABBCollider[], mat: THREE.MeshBasicMaterial) => {
-      if (list.length === 0) return;
-      const inst = new THREE.InstancedMesh(unitGeo.clone(), mat, list.length);
-      inst.frustumCulled = false;
-      for (let i = 0; i < list.length; i++) {
-        const c = list[i];
-        dummy.position.set((c.min.x + c.max.x) / 2, (c.min.y + c.max.y) / 2, (c.min.z + c.max.z) / 2);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(c.max.x - c.min.x, c.max.y - c.min.y, c.max.z - c.min.z);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      this.debugGroup.add(inst);
-    };
-
-    buildInstancedAABBs(wallBoxes, wallMat);
-    buildInstancedAABBs(floorBoxes, floorMat);
-
-    if (this.allOBBs.length > 0) {
-      const obbInst = new THREE.InstancedMesh(unitGeo.clone(), obbMat, this.allOBBs.length);
-      obbInst.frustumCulled = false;
-      for (let i = 0; i < this.allOBBs.length; i++) {
-        const obb = this.allOBBs[i];
-        dummy.position.copy(obb.center);
-        dummy.rotation.set(0, obb.rotY, 0);
-        dummy.scale.set(obb.halfExtents.x * 2, obb.halfExtents.y * 2, obb.halfExtents.z * 2);
-        dummy.updateMatrix();
-        obbInst.setMatrixAt(i, dummy.matrix);
-      }
-      obbInst.instanceMatrix.needsUpdate = true;
-      this.debugGroup.add(obbInst);
-    }
-
-    const walkableBoxes: THREE.Box3[] = [];
-    for (const wg of this.walkableGroups) {
-      for (const e of wg.entries) {
-        if (e.mesh.visible) walkableBoxes.push(e.box);
-      }
-    }
-    if (walkableBoxes.length > 0) {
-      const walkInst = new THREE.InstancedMesh(unitGeo.clone(), walkableMat, walkableBoxes.length);
-      walkInst.frustumCulled = false;
-      for (let i = 0; i < walkableBoxes.length; i++) {
-        const b = walkableBoxes[i];
-        dummy.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
-        dummy.updateMatrix();
-        walkInst.setMatrixAt(i, dummy.matrix);
-      }
-      walkInst.instanceMatrix.needsUpdate = true;
-      this.debugGroup.add(walkInst);
-    }
-
-    unitGeo.dispose();
-    this.debugBuilt = true;
-  }
-
-  runAudit(spawnPos: THREE.Vector3): HitboxAuditReport {
-    let invalidCount = 0;
-    for (const c of this.allAABBs) {
-      if (!Number.isFinite(c.min.x) || !Number.isFinite(c.max.x) || c.min.x >= c.max.x || c.min.y >= c.max.y || c.min.z >= c.max.z) {
-        invalidCount++;
-      }
-    }
-    const clearCheck = this.tryHorizontalMove(spawnPos.x, spawnPos.y, spawnPos.z, spawnPos.x, spawnPos.z, 0.36, 1.78, 0.44, true);
-    return {
-      aabbCount: this.allAABBs.length,
-      obbCount: this.allOBBs.length,
-      walkableGroups: this.walkableGroups.length,
-      invalidCount,
-      spawnClear: clearCheck !== null
-    };
   }
 }

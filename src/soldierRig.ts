@@ -91,11 +91,11 @@ export class AnimatedSoldierRig {
   async load(): Promise<boolean> {
     const loader = new GLTFLoader();
     const draco = new DRACOLoader();
-    draco.setDecoderPath('/draco/');
+    draco.setDecoderPath('./draco/');
     loader.setDRACOLoader(draco);
 
     try {
-      const gltf = await loader.loadAsync('/models/characters/military_man_army_man_soldier.glb');
+      const gltf = await loader.loadAsync('./models/characters/military_man_army_man_soldier.glb');
       const raw = gltf.scene;
       raw.updateMatrixWorld(true);
 
@@ -407,7 +407,7 @@ export class AnimatedSoldierRig {
   private async loadMixamoClipBanks() {
     this.swordMixer = new THREE.AnimationMixer(this.root);
     try {
-      const swordClips = await this.fetchJsonClipBank('/models/characters/player_sword_anims.json');
+      const swordClips = await this.fetchJsonClipBank('./models/characters/player_sword_anims.json');
       for (const c of swordClips) {
         const action = this.swordMixer.clipAction(this.buildClipFromJson(c));
         if (c.name === 'slash' || c.name === 'jump_attack' || c.name === 'jump') {
@@ -426,7 +426,7 @@ export class AnimatedSoldierRig {
     }
 
     try {
-      const gunClips = await this.fetchJsonClipBank('/models/characters/player_gun_anims.json');
+      const gunClips = await this.fetchJsonClipBank('./models/characters/player_gun_anims.json');
       const LOWER = new Set([
         'pelvis.position',
         'pelvis.quaternion',

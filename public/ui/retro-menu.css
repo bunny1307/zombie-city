@@ -283,6 +283,17 @@ body {
   transform: scale(0.98);
 }
 
+.pixel-btn:disabled,
+.pixel-btn:disabled:hover,
+.pixel-btn:disabled:focus-visible {
+  background-color: var(--olive-dark);
+  color: var(--text-muted);
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+  filter: grayscale(0.35);
+}
+
 .pixel-btn-sm {
   min-width: 165px;
   padding: 9px 20px;

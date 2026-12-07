@@ -18,7 +18,7 @@ export class ModelLoader {
   constructor() {
     this.loader = new GLTFLoader();
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/');
+    dracoLoader.setDecoderPath('./draco/');
     this.loader.setDRACOLoader(dracoLoader);
   }
 

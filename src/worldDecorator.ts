@@ -209,6 +209,12 @@ export class WorldDecorator {
     return bestY;
   }
 
+  async populateCritical(): Promise<ExclusionRect[]> {
+    await this.place22CityBuildingsPack();
+    this.snapshotStructureMeshes();
+    return this.buildingExclusions;
+  }
+
   async populateAll(): Promise<ExclusionRect[]> {
     await this.placeInteriorHouses();
     this.snapshotStructureMeshes();
@@ -282,6 +288,7 @@ export class WorldDecorator {
           maxZ: bounds.max.z + 0.5
         });
       }
+      await new Promise((r) => setTimeout(r, 40));
     }
   }
 
@@ -478,6 +485,7 @@ export class WorldDecorator {
         boxId: 'prop_army_supply_box',
         x: tx + 3.4, y: 0.225, z: tz + 14.5, rot: -0.3, respawn: 24,
         items: [
+          { tpl: 'fantasy_sword', amount: 1, dx: -0.25, dz: -0.15 },
           { tpl: 'mk2_grenade', amount: 2, dx: -0.15, dz: 0.0 },
           { tpl: 'ammo_45_acp', amount: 30, dx: 0.2, dz: 0.12 }
         ]
@@ -613,25 +621,24 @@ export class WorldDecorator {
       }
     ];
 
-    const dropTasks: Promise<unknown>[] = [];
-    for (const drop of crateDrops) {
-      dropTasks.push((async () => {
-        await this.loader.placeOnMap(drop.boxId, this.scene, drop.x, drop.y, drop.z, drop.rot, this.player, 'obb');
-        // Place weapons cleanly inside the open army box tray (~0.36m) or top of wooden weapon crate (~0.38m)
-        const topY = drop.boxId === 'prop_army_supply_box' ? drop.y + 0.36 : drop.y + 0.38;
-        for (const it of drop.items) {
-          if (this.inventory) {
-            await this.inventory.registerPickup(
-              it.tpl,
-              new THREE.Vector3(drop.x + it.dx, topY, drop.z + it.dz),
-              it.amount,
-              drop.respawn
-            );
-          }
+    for (let i = 0; i < crateDrops.length; i++) {
+      const drop = crateDrops[i];
+      await this.loader.placeOnMap(drop.boxId, this.scene, drop.x, drop.y, drop.z, drop.rot, this.player, 'obb');
+      const topY = drop.boxId === 'prop_army_supply_box' ? drop.y + 0.36 : drop.y + 0.38;
+      for (const it of drop.items) {
+        if (this.inventory) {
+          await this.inventory.registerPickup(
+            it.tpl,
+            new THREE.Vector3(drop.x + it.dx, topY, drop.z + it.dz),
+            it.amount,
+            drop.respawn
+          );
         }
-      })());
+      }
+      if (i % 3 === 2) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
     }
-    await Promise.all(dropTasks);
 
     // 2. Distinct Bullets & Ammunition Crates placed specifically around Police Cruisers & Police Station
     const ammoDrops: { tpl: string; x: number; y: number; z: number; amount: number }[] = [
@@ -678,7 +685,8 @@ export class WorldDecorator {
       { tpl: 'ammo_12_gauge', x: 54.5, y: 0.225, z: -76.5, amount: 12 }
     ];
 
-    await Promise.all(ammoDrops.map(async (a) => {
+    for (let i = 0; i < ammoDrops.length; i++) {
+      const a = ammoDrops[i];
       if (this.inventory) {
         await this.inventory.registerPickup(
           a.tpl,
@@ -687,7 +695,10 @@ export class WorldDecorator {
           20
         );
       }
-    }));
+      if (i % 5 === 4) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    }
   }
 
   async placePaintingsPostersAndCeramics() {
@@ -1197,9 +1208,9 @@ export class WorldDecorator {
       tryAddTree(hx + (rand() - 0.5) * 2.0, hz + (rand() - 0.5) * 2.0);
     }
 
-    // 2. Dense woodland & city-wide greenery fill across [-186..+186] up to 260 total trees
+    // 2. Woodland & city-wide greenery fill across [-186..+186] up to 170 total trees
     let attempts = 0;
-    while (placed.length < 260 && attempts < 2400) {
+    while (placed.length < 170 && attempts < 1800) {
       attempts++;
       const x = -186 + rand() * 372;
       const z = -186 + rand() * 372;
@@ -1264,6 +1275,9 @@ export class WorldDecorator {
 
         if (chunkMeshes.length > 0) {
           this.treeChunks.push({ meshes: chunkMeshes, centerX, centerZ });
+        }
+        if ((gx * gridCount + gz) % 2 === 1) {
+          await new Promise((r) => requestAnimationFrame(r));
         }
       }
     }
@@ -1458,6 +1472,21 @@ export class WorldDecorator {
    * office/school desks, computers, swivel chairs, and home furnishings inside all 5 main buildings.
    */
   async placeCC0InteriorFurnishings() {
+    const loadThrottled = async (ids: string[]) => {
+      const results: Array<{ object: THREE.Object3D } | null> = [];
+      for (let i = 0; i < ids.length; i += 6) {
+        const chunk = ids.slice(i, i + 6);
+        const batch = await Promise.all(
+          chunk.map((id) =>
+            id === 'cc0_flood_lights' ? this.loader.loadRaw(id) : this.loader.loadById(id)
+          )
+        );
+        results.push(...(batch as Array<{ object: THREE.Object3D } | null>));
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      return results;
+    };
+
     const [
       hospBed, wheelchair, medCart, crutches, clipboard,
       jailGate, bedBunk, cellToilet, cellSink, bench,
@@ -1470,68 +1499,68 @@ export class WorldDecorator {
       chemistrySet, coffeeCart, projectorScreen, wallClock, fireAlarm, wetFloorSign, steelShelves, ammoBox,
       generator, floodLightsRaw, deskLamp, stationery, notepads, booksSet, alarmClock, microwave,
       plunger, medTape, vase, planterBox, football, gamepad, brassPan, crowbar
-    ] = await Promise.all([
-      this.loader.loadById('cc0_hospital_bed'),
-      this.loader.loadById('cc0_wheelchair'),
-      this.loader.loadById('cc0_medical_cart'),
-      this.loader.loadById('cc0_crutches'),
-      this.loader.loadById('cc0_clipboard'),
-      this.loader.loadById('cc0_jail_gate'),
-      this.loader.loadById('cc0_bed_bunk'),
-      this.loader.loadById('cc0_cell_toilet'),
-      this.loader.loadById('cc0_cell_sink'),
-      this.loader.loadById('cc0_bench'),
-      this.loader.loadById('cc0_computer_screen'),
-      this.loader.loadById('cc0_keyboard'),
-      this.loader.loadById('cc0_laptop'),
-      this.loader.loadById('cc0_office_chair'),
-      this.loader.loadById('cc0_school_desk'),
-      this.loader.loadById('cc0_school_chair'),
-      this.loader.loadById('cc0_bookshelf'),
-      this.loader.loadById('cc0_potted_plant'),
-      this.loader.loadById('cc0_security_camera'),
-      this.loader.loadById('cc0_sofa'),
-      this.loader.loadById('cc0_desk'),
-      this.loader.loadById('cc0_tv'),
-      this.loader.loadById('cc0_kitchen_fridge'),
-      this.loader.loadById('cc0_kitchen_stove'),
-      this.loader.loadById('cc0_bed_double'),
-      this.loader.loadById('cc0_bed_single'),
-      this.loader.loadById('cc0_bathtub'),
-      this.loader.loadById('cc0_toilet'),
-      this.loader.loadById('cc0_sink'),
-      this.loader.loadById('cc0_trashcan'),
-      this.loader.loadById('cc0_metal_stool'),
-      this.loader.loadById('cc0_coffee_machine'),
-      this.loader.loadById('cc0_toaster'),
-      this.loader.loadById('cc0_coat_rack'),
-      this.loader.loadById('cc0_ceiling_fan'),
-      this.loader.loadById('cc0_doormat'),
-      this.loader.loadById('cc0_radio'),
-      this.loader.loadById('cc0_chemistry_set'),
-      this.loader.loadById('cc0_coffee_cart'),
-      this.loader.loadById('cc0_projector_screen'),
-      this.loader.loadById('cc0_wall_clock'),
-      this.loader.loadById('cc0_fire_alarm'),
-      this.loader.loadById('cc0_wet_floor_sign'),
-      this.loader.loadById('cc0_steel_shelves'),
-      this.loader.loadById('cc0_ammo_box'),
-      this.loader.loadById('cc0_portable_generator'),
-      this.loader.loadRaw('cc0_flood_lights'),
-      this.loader.loadById('cc0_desk_lamp'),
-      this.loader.loadById('cc0_stationery'),
-      this.loader.loadById('cc0_notepads'),
-      this.loader.loadById('cc0_books_set'),
-      this.loader.loadById('cc0_alarm_clock'),
-      this.loader.loadById('cc0_microwave'),
-      this.loader.loadById('cc0_plunger'),
-      this.loader.loadById('cc0_medical_tape'),
-      this.loader.loadById('cc0_vase'),
-      this.loader.loadById('cc0_planter_box'),
-      this.loader.loadById('cc0_football'),
-      this.loader.loadById('cc0_gamepad'),
-      this.loader.loadById('cc0_brass_pan'),
-      this.loader.loadById('cc0_crowbar')
+    ] = await loadThrottled([
+      'cc0_hospital_bed',
+      'cc0_wheelchair',
+      'cc0_medical_cart',
+      'cc0_crutches',
+      'cc0_clipboard',
+      'cc0_jail_gate',
+      'cc0_bed_bunk',
+      'cc0_cell_toilet',
+      'cc0_cell_sink',
+      'cc0_bench',
+      'cc0_computer_screen',
+      'cc0_keyboard',
+      'cc0_laptop',
+      'cc0_office_chair',
+      'cc0_school_desk',
+      'cc0_school_chair',
+      'cc0_bookshelf',
+      'cc0_potted_plant',
+      'cc0_security_camera',
+      'cc0_sofa',
+      'cc0_desk',
+      'cc0_tv',
+      'cc0_kitchen_fridge',
+      'cc0_kitchen_stove',
+      'cc0_bed_double',
+      'cc0_bed_single',
+      'cc0_bathtub',
+      'cc0_toilet',
+      'cc0_sink',
+      'cc0_trashcan',
+      'cc0_metal_stool',
+      'cc0_coffee_machine',
+      'cc0_toaster',
+      'cc0_coat_rack',
+      'cc0_ceiling_fan',
+      'cc0_doormat',
+      'cc0_radio',
+      'cc0_chemistry_set',
+      'cc0_coffee_cart',
+      'cc0_projector_screen',
+      'cc0_wall_clock',
+      'cc0_fire_alarm',
+      'cc0_wet_floor_sign',
+      'cc0_steel_shelves',
+      'cc0_ammo_box',
+      'cc0_portable_generator',
+      'cc0_flood_lights',
+      'cc0_desk_lamp',
+      'cc0_stationery',
+      'cc0_notepads',
+      'cc0_books_set',
+      'cc0_alarm_clock',
+      'cc0_microwave',
+      'cc0_plunger',
+      'cc0_medical_tape',
+      'cc0_vase',
+      'cc0_planter_box',
+      'cc0_football',
+      'cc0_gamepad',
+      'cc0_brass_pan',
+      'cc0_crowbar'
     ]);
 
     // Extract single grounded standing double floodlight assembly + solid steel tripod base so heads never float!

@@ -32,7 +32,8 @@ export const ASSET_CREDITS: string[] = [
   '"Ammo box 5.56x45" (https://skfb.ly/o7NXS) by Nicolas Brum is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).',
   '"Ammo Box" (https://skfb.ly/6y8sF) by CG Buzz is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).',
   '"Ammo box Remington XLEANBORE 45 ACP" (https://skfb.ly/oqOJA) by Y2JHBK is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).',
-  '"ANIME VFX" () by Speedy BOY is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).'
+  '"ANIME VFX" () by Speedy BOY is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).',
+  '"Coins" (https://skfb.ly/6SusA) by Kirill1991 is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).'
 ];
 
 export function renderCreditsList() {

@@ -63,8 +63,6 @@ export class CityEnvironment {
     this.buildCityGroundAndRoads();
     this.buildStreetFurnitureAndProps();
     this.flushBatchedEnvironmentGeometry();
-    this.setupNightToggle();
-    // Start in Night Mode by default ([T] switches to Daylight for testing)
     this.applyCurrentLighting();
   }
 
@@ -608,73 +606,28 @@ export class CityEnvironment {
     flush(this.bulbGeos, GameMaterials.lightGlowYellow);
   }
 
-  setupNightToggle() {
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyT') {
-        this.toggleDayNight();
-      }
-    });
-  }
-
-  toggleDayNight() {
-    this.isNight = !this.isNight;
-    this.applyCurrentLighting();
-  }
-
   /**
-   * Applies standard Day (bright default theme) or Night lighting/fog values.
+   * Applies permanent Night lighting and atmospheric fog values.
    */
   applyCurrentLighting() {
-    const timeStatus = document.getElementById('time-status');
+    this.isNight = true;
+    this.nightSkyGroup.visible = true;
+    this.fog.color.setHex(0x030407);
+    this.fog.density = 0.0082;
+    this.skyUniforms.uTopColor.value.setHex(0x010104);
+    this.skyUniforms.uHorizonColor.value.setHex(0x03050a);
+    this.skyUniforms.uNightMix.value = 1.0;
 
-    if (this.isNight) {
-      this.nightSkyGroup.visible = true;
-      // Clear black night sky with darkness reduced ~25% for balanced visibility
-      this.fog.color.setHex(0x030407);
-      this.fog.density = 0.0082;
-      this.skyUniforms.uTopColor.value.setHex(0x010104);
-      this.skyUniforms.uHorizonColor.value.setHex(0x03050a);
-      this.skyUniforms.uNightMix.value = 1.0;
+    this.hemiLight.color.setHex(0x0d1522);
+    this.hemiLight.groundColor.setHex(0x020204);
+    this.hemiLight.intensity = 0.125;
 
-      this.hemiLight.color.setHex(0x0d1522);
-      this.hemiLight.groundColor.setHex(0x020204);
-      this.hemiLight.intensity = 0.125;
+    this.dirLight.color.setHex(0x2a3f5f);
+    this.dirLight.intensity = 0.16;
 
-      this.dirLight.color.setHex(0x2a3f5f);
-      this.dirLight.intensity = 0.16;
-
-      // Subtle dim moody window glass at night (no bright neon colors)
-      GameMaterials.glassSmoked.emissive.setHex(0x080f16);
-      GameMaterials.glassSmoked.emissiveIntensity = 0.25;
-      GameMaterials.glassClean.emissive.setHex(0x101c28);
-      GameMaterials.glassClean.emissiveIntensity = 0.28;
-
-      if (timeStatus) {
-        timeStatus.innerText = 'Nighttime';
-        timeStatus.style.color = '#a64d57';
-      }
-    } else {
-      this.nightSkyGroup.visible = false;
-      this.fog.color.setHex(0x8896a3);
-      this.fog.density = 0.0065;
-      this.skyUniforms.uTopColor.value.setHex(0x4b657d);
-      this.skyUniforms.uHorizonColor.value.setHex(0xa6b2bd);
-      this.skyUniforms.uNightMix.value = 0.0;
-
-      this.hemiLight.color.setHex(0xd8e6f3);
-      this.hemiLight.groundColor.setHex(0x3b352e);
-      this.hemiLight.intensity = 1.0;
-
-      this.dirLight.color.setHex(0xfff1dc);
-      this.dirLight.intensity = 1.45;
-
-      GameMaterials.glassSmoked.emissive.setHex(0x000000);
-      GameMaterials.glassClean.emissive.setHex(0x000000);
-
-      if (timeStatus) {
-        timeStatus.innerText = 'Daytime';
-        timeStatus.style.color = '#feca57';
-      }
-    }
+    GameMaterials.glassSmoked.emissive.setHex(0x080f16);
+    GameMaterials.glassSmoked.emissiveIntensity = 0.25;
+    GameMaterials.glassClean.emissive.setHex(0x101c28);
+    GameMaterials.glassClean.emissiveIntensity = 0.28;
   }
 }

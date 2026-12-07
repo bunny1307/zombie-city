@@ -1,3 +1,5 @@
+import { initCrazyGamesAudioMute } from './crazyGamesAudio.ts';
+
 export interface ControlSensitivitySettings {
   mouseSensitivity: number; // 0.2 .. 3.0 (multiplier on base 0.0021)
   touchSensitivity: number; // 0.2 .. 3.0 (multiplier on touch look radians/px)
@@ -31,7 +33,7 @@ const DEFAULT_SETTINGS: ControlSensitivitySettings = {
   adsMultiplier: 0.55,
   keyboardTurnSpeed: 1.0,
   invertY: false,
-  touchControlsMode: 'auto',
+  touchControlsMode: 'off',
   soundVolume: 85,
   isMuted: false,
   brightnessPct: 50
@@ -54,39 +56,43 @@ export class ControlsSettingsManager {
 
   private canvas: HTMLElement;
   private hooks: TouchActionHooks;
-  private isTouchCapable: boolean;
 
   private panelEl: HTMLElement | null = null;
   private syncPanelUiFn: (() => void) | null = null;
-  private touchLayer: HTMLElement | null = null;
-  private joystickKnob: HTMLElement | null = null;
-
-  private moveTouchId: number | null = null;
-  private lookTouchId: number | null = null;
-  private lookLastX = 0;
-  private lookLastY = 0;
-  private joyOriginX = 0;
-  private joyOriginY = 0;
+  private sdkMuteAudio = false;
+  private disposeSdkMuteListener: (() => void) | null = null;
 
   constructor(canvas: HTMLElement, hooks: TouchActionHooks) {
     this.canvas = canvas;
     this.hooks = hooks;
-    this.isTouchCapable = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     this.settings = this.loadSettings();
 
     this.buildSettingsUI();
-    this.buildTouchUI();
-    this.bindTouchLookListeners();
-    this.applyTouchVisibility();
     this.applyBrightness();
+    this.disposeSdkMuteListener = initCrazyGamesAudioMute((muted) => this.setSdkMuteAudio(muted));
+    window.addEventListener('pagehide', () => this.disposeSdkMuteListener?.(), { once: true });
     this.notifyAudioChanged();
   }
 
+  setSdkMuteAudio(muted: boolean) {
+    if (this.sdkMuteAudio === muted) return;
+    this.sdkMuteAudio = muted;
+    this.notifyAudioChanged();
+    this.syncPanelUiFn?.();
+  }
+
   getEffectiveMasterVolume(): number {
-    return this.settings.isMuted ? 0 : Math.max(0, Math.min(1, this.settings.soundVolume / 100));
+    if (this.sdkMuteAudio || this.settings.isMuted) return 0;
+    return Math.max(0, Math.min(1, this.settings.soundVolume / 100));
   }
 
   toggleMute(force?: boolean) {
+    if (this.sdkMuteAudio) {
+      // CrazyGames SDK muteAudio takes priority over in-game audio toggle
+      this.notifyAudioChanged();
+      this.syncPanelUiFn?.();
+      return;
+    }
     this.settings.isMuted = force !== undefined ? force : !this.settings.isMuted;
     this.saveSettings();
     this.notifyAudioChanged();
@@ -170,30 +176,38 @@ export class ControlsSettingsManager {
     const audioText = document.getElementById('audioText') as HTMLElement;
     const volInp = document.getElementById('soundVolume') as HTMLInputElement;
     const brightInp = document.getElementById('nightBrightness') as HTMLInputElement;
-    const mouseInp = document.getElementById('mouseSens') as HTMLInputElement;
-    const touchInp = document.getElementById('touchSens') as HTMLInputElement;
-    const adsInp = document.getElementById('adsMultiplier') as HTMLInputElement;
-    const keyInp = document.getElementById('arrowSpeed') as HTMLInputElement;
-    const invInp = document.getElementById('invertY') as HTMLInputElement;
-    const modeSel = document.getElementById('touchControls') as HTMLSelectElement;
+    const mouseInp = document.getElementById('mouseSens') as HTMLInputElement | null;
+    const touchInp = document.getElementById('touchSens') as HTMLInputElement | null;
+    const adsInp = document.getElementById('adsMultiplier') as HTMLInputElement | null;
+    const keyInp = document.getElementById('arrowSpeed') as HTMLInputElement | null;
+    const invInp = document.getElementById('invertY') as HTMLInputElement | null;
+    const modeSel = document.getElementById('touchControls') as HTMLSelectElement | null;
 
     const syncUi = () => {
       volInp.value = String(this.settings.soundVolume);
       brightInp.value = String(this.settings.brightnessPct);
-      mouseInp.value = String(this.settings.mouseSensitivity);
-      touchInp.value = String(this.settings.touchSensitivity);
-      adsInp.value = String(this.settings.adsMultiplier);
-      keyInp.value = String(this.settings.keyboardTurnSpeed);
-      invInp.checked = this.settings.invertY;
-      modeSel.value = this.settings.touchControlsMode;
+      if (mouseInp) mouseInp.value = String(this.settings.mouseSensitivity);
+      if (touchInp) touchInp.value = String(this.settings.touchSensitivity);
+      if (adsInp) adsInp.value = String(this.settings.adsMultiplier);
+      if (keyInp) keyInp.value = String(this.settings.keyboardTurnSpeed);
+      if (invInp) invInp.checked = this.settings.invertY;
+      if (modeSel) modeSel.value = this.settings.touchControlsMode;
 
       const setTxt = (id: string, txt: string) => {
         const el = document.getElementById(id);
         if (el) el.innerText = txt;
       };
-      mutePanelBtn?.classList.toggle('muted', this.settings.isMuted);
-      if (audioIcon) audioIcon.textContent = this.settings.isMuted ? '[MUTE]' : '[VOL]';
-      if (audioText) audioText.textContent = this.settings.isMuted ? 'Muted (Click to Unmute)' : 'Unmuted (Click to Mute)';
+      const effectivelyMuted = this.sdkMuteAudio || this.settings.isMuted;
+      mutePanelBtn?.classList.toggle('muted', effectivelyMuted);
+      if (mutePanelBtn) mutePanelBtn.disabled = this.sdkMuteAudio;
+      if (audioIcon) audioIcon.textContent = effectivelyMuted ? '[MUTE]' : '[VOL]';
+      if (audioText) {
+        audioText.textContent = this.sdkMuteAudio
+          ? 'Muted (CrazyGames)'
+          : this.settings.isMuted
+            ? 'Muted (Click to Unmute)'
+            : 'Unmuted (Click to Mute)';
+      }
       setTxt('soundVolumeVal', `${Math.round(this.settings.soundVolume)}%`);
       const deltaPct = Math.round((this.settings.brightnessPct - 50) * 0.4);
       setTxt('nightBrightnessVal', `${Math.round(this.settings.brightnessPct)}% (${deltaPct >= 0 ? '+' : ''}${deltaPct}%)`);
@@ -208,7 +222,9 @@ export class ControlsSettingsManager {
     mutePanelBtn?.addEventListener('click', () => this.toggleMute());
     volInp?.addEventListener('input', () => {
       this.settings.soundVolume = Number(volInp.value);
-      if (this.settings.soundVolume > 0 && this.settings.isMuted) this.settings.isMuted = false;
+      if (this.settings.soundVolume > 0 && this.settings.isMuted && !this.sdkMuteAudio) {
+        this.settings.isMuted = false;
+      }
       this.saveSettings();
       this.notifyAudioChanged();
       syncUi();
@@ -247,203 +263,16 @@ export class ControlsSettingsManager {
     modeSel?.addEventListener('change', () => {
       this.settings.touchControlsMode = modeSel.value as ControlSensitivitySettings['touchControlsMode'];
       this.saveSettings();
-      this.applyTouchVisibility();
     });
 
     document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
       this.settings = { ...DEFAULT_SETTINGS };
       this.saveSettings();
-      this.applyTouchVisibility();
       this.applyBrightness();
       this.notifyAudioChanged();
       syncUi();
     });
     document.getElementById('btn-settings-close')?.addEventListener('click', () => this.toggleSettingsPanel(false));
     document.getElementById('btn-settings-apply')?.addEventListener('click', () => this.toggleSettingsPanel(false));
-  }
-
-  private buildTouchUI() {
-    const overlay = document.getElementById('ui-overlay');
-    if (!overlay) return;
-
-    const layer = document.createElement('div');
-    layer.id = 'touch-controls-layer';
-    layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;display:none;';
-
-    // Left virtual movement joystick pad
-    const joyBase = document.createElement('div');
-    joyBase.style.cssText =
-      'position:absolute;left:24px;bottom:92px;width:118px;height:118px;border-radius:50%;background:rgba(15,22,32,0.52);border:2px solid rgba(140,170,210,0.45);pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;';
-    const joyKnob = document.createElement('div');
-    joyKnob.style.cssText =
-      'width:48px;height:48px;border-radius:50%;background:rgba(255,159,67,0.85);border:2px solid #fff;pointer-events:none;transform:translate(0px,0px);';
-    joyBase.appendChild(joyKnob);
-    layer.appendChild(joyBase);
-
-    // Right action cluster (Fire, Aim, Reload, Jump, Crouch, View, Light)
-    const actions = document.createElement('div');
-    actions.style.cssText =
-      'position:absolute;right:20px;bottom:92px;display:grid;grid-template-columns:repeat(3,54px);gap:8px;pointer-events:none;';
-
-    const makeBtn = (label: string, bg: string, onDown: () => void, onUp?: () => void) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.innerText = label;
-      b.style.cssText = `width:54px;height:48px;border-radius:10px;border:1px solid rgba(255,255,255,0.35);background:${bg};color:#fff;font-size:11px;font-weight:700;pointer-events:auto;touch-action:none;`;
-      b.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onDown();
-      });
-      if (onUp) {
-        b.addEventListener('touchend', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onUp();
-        });
-        b.addEventListener('touchcancel', () => onUp());
-      }
-      b.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        onDown();
-      });
-      if (onUp) {
-        b.addEventListener('mouseup', (e) => {
-          e.stopPropagation();
-          onUp();
-        });
-      }
-      return b;
-    };
-
-    actions.appendChild(makeBtn('AIM', 'rgba(30,144,255,0.72)', () => this.hooks.onAimToggle()));
-    actions.appendChild(makeBtn('RELOAD', 'rgba(255,159,67,0.82)', () => this.hooks.onReload()));
-    actions.appendChild(makeBtn('FIRE', 'rgba(255,71,87,0.88)', () => this.hooks.onFireStart(), () => this.hooks.onFireEnd()));
-    actions.appendChild(makeBtn('CROUCH', 'rgba(47,53,66,0.8)', () => this.hooks.onCrouchToggle()));
-    actions.appendChild(makeBtn('VIEW', 'rgba(47,53,66,0.8)', () => this.hooks.onCameraToggle()));
-    actions.appendChild(makeBtn('JUMP', 'rgba(46,213,115,0.78)', () => this.hooks.onJump()));
-    actions.appendChild(makeBtn('LIGHT', 'rgba(254,202,87,0.75)', () => this.hooks.onFlashlightToggle()));
-    layer.appendChild(actions);
-
-    overlay.appendChild(layer);
-    this.touchLayer = layer;
-    this.joystickKnob = joyKnob;
-
-    const maxR = 42;
-    const updateJoy = (clientX: number, clientY: number) => {
-      const dx = clientX - this.joyOriginX;
-      const dy = clientY - this.joyOriginY;
-      const dist = Math.hypot(dx, dy);
-      const clamped = Math.min(maxR, dist);
-      const ang = Math.atan2(dy, dx);
-      const kx = Math.cos(ang) * clamped;
-      const ky = Math.sin(ang) * clamped;
-      if (this.joystickKnob) {
-        this.joystickKnob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
-      }
-      const norm = clamped / maxR;
-      this.moveX = dist > 5 ? (kx / maxR) : 0;
-      this.moveZ = dist > 5 ? (-ky / maxR) : 0; // Up on stick = +1 forward
-      this.touchSprint = norm > 0.85 && this.moveZ > 0.35;
-    };
-
-    const resetJoy = () => {
-      this.moveTouchId = null;
-      this.moveX = 0;
-      this.moveZ = 0;
-      this.touchSprint = false;
-      if (this.joystickKnob) {
-        this.joystickKnob.style.transform = 'translate(0px, 0px)';
-      }
-    };
-
-    joyBase.addEventListener('touchstart', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (this.moveTouchId !== null) return;
-      const t = e.changedTouches[0];
-      const rect = joyBase.getBoundingClientRect();
-      this.moveTouchId = t.identifier;
-      this.joyOriginX = rect.left + rect.width / 2;
-      this.joyOriginY = rect.top + rect.height / 2;
-      updateJoy(t.clientX, t.clientY);
-    });
-    joyBase.addEventListener('touchmove', (e) => {
-      e.preventDefault();
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t.identifier === this.moveTouchId) {
-          updateJoy(t.clientX, t.clientY);
-          break;
-        }
-      }
-    });
-    joyBase.addEventListener('touchend', (e) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.moveTouchId) resetJoy();
-      }
-    });
-    joyBase.addEventListener('touchcancel', resetJoy);
-  }
-
-  private bindTouchLookListeners() {
-    this.canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        if (!this.isTouchCapable) {
-          this.isTouchCapable = true;
-          this.applyTouchVisibility();
-        }
-        if (this.isSettingsOpen) return;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (this.lookTouchId === null && t.identifier !== this.moveTouchId) {
-            this.lookTouchId = t.identifier;
-            this.lookLastX = t.clientX;
-            this.lookLastY = t.clientY;
-            break;
-          }
-        }
-      },
-      { passive: true }
-    );
-
-    this.canvas.addEventListener(
-      'touchmove',
-      (e) => {
-        if (this.isSettingsOpen || this.lookTouchId === null) return;
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === this.lookTouchId) {
-            e.preventDefault();
-            const dx = Math.max(-90, Math.min(90, t.clientX - this.lookLastX));
-            const dy = Math.max(-90, Math.min(90, t.clientY - this.lookLastY));
-            this.lookLastX = t.clientX;
-            this.lookLastY = t.clientY;
-            this.hooks.onLookDelta(dx, dy);
-            break;
-          }
-        }
-      },
-      { passive: false }
-    );
-
-    const endLook = (e: TouchEvent) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === this.lookTouchId) {
-          this.lookTouchId = null;
-        }
-      }
-    };
-    this.canvas.addEventListener('touchend', endLook, { passive: true });
-    this.canvas.addEventListener('touchcancel', endLook, { passive: true });
-  }
-
-  applyTouchVisibility() {
-    if (!this.touchLayer) return;
-    const show =
-      this.settings.touchControlsMode === 'on' ||
-      (this.settings.touchControlsMode === 'auto' && this.isTouchCapable);
-    this.touchLayer.style.display = show ? 'block' : 'none';
   }
 }

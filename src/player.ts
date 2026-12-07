@@ -7,6 +7,7 @@ import { ControlsSettingsManager } from './controlsSettings.ts';
 import { TOWER_ALPHA_POS } from './buildings/tower10.ts';
 import type { ZombieManager } from './zombieManager.ts';
 import { gameSoundBank, SoundEffectKey } from './soundBank.ts';
+import type { SavedGameState } from './saveSystem.ts';
 
 interface TracerEffect {
   mesh: THREE.Mesh;
@@ -210,7 +211,13 @@ export class PlayerController {
       },
       onAudioChange: (gain) => {
         if (this.masterGain && this.audioCtx) {
-          this.masterGain.gain.setTargetAtTime(gain, this.audioCtx.currentTime, 0.015);
+          const now = this.audioCtx.currentTime;
+          this.masterGain.gain.cancelScheduledValues(now);
+          if (gain <= 0) {
+            this.masterGain.gain.setValueAtTime(0, now);
+          } else {
+            this.masterGain.gain.setTargetAtTime(gain, now, 0.015);
+          }
         }
       }
     });
@@ -252,6 +259,40 @@ export class PlayerController {
     this.keys = {};
     this.reloadSystem?.cancelReload();
     this.teleport(TOWER_ALPHA_POS.x - 2.5, 0.25, TOWER_ALPHA_POS.z + 16.5, 0);
+  }
+
+  /** Revives the player at a clear walkable spot within a 10m radius of where they died. */
+  reviveNearDeathLocation(maxRadius = 10) {
+    this.isDead = false;
+    this.deathAnimTime = 0;
+    this.isCrouching = false;
+    this.isLeftMouseDown = false;
+    this.isAiming = false;
+    this.keys = {};
+    this.reloadSystem?.cancelReload();
+
+    const originX = this.position.x;
+    const originY = this.position.y;
+    const originZ = this.position.z;
+
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const minR = attempt < 16 ? Math.min(3, maxRadius * 0.4) : 1.0;
+      const dist = minR + Math.random() * Math.max(0.5, maxRadius - minR);
+      const angle = Math.random() * Math.PI * 2;
+      const cx = originX + Math.cos(angle) * dist;
+      const cz = originZ + Math.sin(angle) * dist;
+      const floorY = this.collision.tryHorizontalMove(
+        cx, originY, cz,
+        cx, cz,
+        this.playerRadius, this.playerHeight, this.stepUpHeight, true
+      );
+      if (floorY !== null) {
+        this.teleport(cx, Math.max(originY, floorY), cz, this.yaw);
+        return;
+      }
+    }
+
+    this.teleport(originX, originY, originZ, this.yaw);
   }
 
   async syncEquippedWeapon() {
@@ -434,13 +475,6 @@ export class PlayerController {
         if (this.inventory) {
           this.inventory.dropActiveItem(this.position, this.yaw);
         }
-      } else if (e.code === 'KeyH') {
-        const shown = this.collision.toggleDebugWireframes();
-        const badge = document.getElementById('hitbox-status');
-        if (badge) {
-          const total = this.collision.allAABBs.length + this.collision.allOBBs.length;
-          badge.innerText = `${shown ? 'ON' : 'OFF'} [H] (${total} boxes)`;
-        }
       }
     });
 
@@ -523,12 +557,13 @@ export class PlayerController {
     if (!item || !tpl) return;
 
     if (item.kind === 'weapon') {
-      if (item.clip <= 0) {
-        this.playBulletSound('dry_fire');
+      if (!item.infiniteAmmo && item.clip <= 0) {
         this.tryStartReload();
         return;
       }
-      item.clip -= 1;
+      if (!item.infiniteAmmo) {
+        item.clip -= 1;
+      }
       this.inventory.refreshHud();
       this.fireCooldown = 1 / Math.max(1, tpl.fireRate ?? 4);
       this.actionDuration = Math.min(0.32, Math.max(0.24, this.fireCooldown));
@@ -536,13 +571,17 @@ export class PlayerController {
 
       this.fireWeaponRays(tpl.pellets ?? 1, tpl.spread ?? 0.015, tpl.grip === 'shotgun' ? 0.036 : 0.012);
       this.playProceduralTone(
-        tpl.grip === 'shotgun' ? 'shotgun' : tpl.grip === 'rifle' ? 'rifle' : tpl.grip === 'pistol' ? 'pistol' : 'smg'
+        tpl.grip === 'shotgun' ? 'shotgun' : tpl.grip === 'rifle' ? 'rifle' : tpl.grip === 'pistol' ? 'pistol' : 'smg',
+        this.fireCooldown,
+        tpl.id
       );
     } else if (item.kind === 'melee') {
       const isSword = tpl.id === 'fantasy_sword';
       this.attackNonce++;
       if (isSword && (!this.isGrounded || Boolean(this.keys['Space']) || this.justJumpedTimer > 0)) {
-        this.inventory.energy = Math.max(0, this.inventory.energy - 0.8);
+        if (this.inventory.zeroEnergyTimer <= 0) {
+          this.inventory.energy = Math.max(0, this.inventory.energy - 0.8);
+        }
         this.startSwordJumpAttackLeap();
         this.playProceduralTone('sword');
       } else {
@@ -555,7 +594,9 @@ export class PlayerController {
           this.swordComboStep = (this.swordComboStep + 1) % 2;
           this.soldierRig.swordSlashParity = this.swordComboStep;
         }
-        this.inventory.energy = Math.max(0, this.inventory.energy - (isSword ? 0.45 : 0.3));
+        if (this.inventory.zeroEnergyTimer <= 0) {
+          this.inventory.energy = Math.max(0, this.inventory.energy - (isSword ? 0.45 : 0.3));
+        }
         this.performMeleeStrike(false);
         this.playProceduralTone(isSword ? 'sword' : 'knife');
       }
@@ -630,9 +671,6 @@ export class PlayerController {
       this.fpvMuzzleFlash.visible = true;
     }
 
-    let playedImpactSound = false;
-    this.playBulletSound('bullet_casing');
-
     for (let p = 0; p < pellets; p++) {
       let targetPt = targetBase.clone();
       if (p > 0 || (!this.isAiming && spread > 0)) {
@@ -657,10 +695,6 @@ export class PlayerController {
         this.spawnTracer(muzzleOrigin, zHit.point);
         const blockedByDemonArmor = zHit.zombie.role === 'demon';
         this.spawnImpactSpark(zHit.point, blockedByDemonArmor ? 0x74b9ff : 0xd63031);
-        if (!playedImpactSound) {
-          playedImpactSound = true;
-          this.playBulletSound(blockedByDemonArmor ? 'bullet_hit_armor' : 'bullet_hit_flesh', zHit.isHeadshot);
-        }
         const baseDmg = this.inventory?.activeTemplate?.damage ?? 28;
         const dmg = zHit.isHeadshot ? Math.round(baseDmg * 1.6) : baseDmg;
         const killed = zHit.zombie.takeDamage(dmg, 'gun');
@@ -678,10 +712,6 @@ export class PlayerController {
         if (hit || crosshair.hit) {
           this.spawnImpactSpark(hitPoint, 0xffd25a);
           this.spawnBulletDecal(hitPoint, hitNormal);
-          if (!playedImpactSound) {
-            playedImpactSound = true;
-            this.playBulletSound('bullet_hit_surface');
-          }
         }
       }
     }
@@ -1045,6 +1075,10 @@ export class PlayerController {
     this.screenShake *= Math.pow(0.002, delta);
   }
 
+  preloadAudio() {
+    this.ensureAudioContext();
+  }
+
   private ensureAudioContext(): AudioContext | null {
     try {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -1086,84 +1120,43 @@ export class PlayerController {
     });
   }
 
-  playBulletSound(
-    kind: 'bullet_hit_flesh' | 'bullet_hit_armor' | 'bullet_hit_surface' | 'bullet_casing' | 'dry_fire',
-    isHeadshot = false
+  private static readonly WEAPON_AUDIO_PROFILES: Record<string, { soundKey: SoundEffectKey; offsetSec: number; maxDurationSec: number; rate: number; gain: number }> = {
+    thompson_smg: { soundKey: 'gun_shoot_light', offsetSec: 0.015, maxDurationSec: 0.11, rate: 0.96, gain: 0.72 },
+    ppsh_smg: { soundKey: 'gun_shoot_light', offsetSec: 0.115, maxDurationSec: 0.10, rate: 1.08, gain: 0.68 },
+    pistol_9mm: { soundKey: 'gun_shoot_light', offsetSec: 1.345, maxDurationSec: 0.27, rate: 1.12, gain: 0.70 },
+    m1911_pistol: { soundKey: 'gun_shoot_light', offsetSec: 1.345, maxDurationSec: 0.27, rate: 0.90, gain: 0.76 },
+    assault_rifle: { soundKey: 'gun_shoot_heavy', offsetSec: 0.585, maxDurationSec: 0.12, rate: 1.04, gain: 0.78 },
+    stg44_rifle: { soundKey: 'gun_shoot_heavy', offsetSec: 1.785, maxDurationSec: 0.36, rate: 0.98, gain: 0.80 },
+    m1_garand: { soundKey: 'gun_shoot_heavy', offsetSec: 3.185, maxDurationSec: 0.38, rate: 0.90, gain: 0.84 },
+    pump_shotgun: { soundKey: 'gun_shoot_heavy', offsetSec: 4.055, maxDurationSec: 0.42, rate: 0.78, gain: 0.90 }
+  };
+
+  /**
+   * Plays uploaded MP3 gunfire for all firearms and percussive acoustic synthesis for non-gun foley/blasts.
+   */
+  playProceduralTone(
+    kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'sword' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud',
+    shotIntervalSec?: number,
+    weaponId?: string
   ) {
     const ctx = this.ensureAudioContext();
     if (!ctx || !this.noiseBuffer) return;
     const dest = this.masterGain ?? ctx.destination;
-    const now = ctx.currentTime;
-
-    const burst = (delay: number, dur: number, type: BiquadFilterType, f0: number, f1: number, peak: number, q = 1.0) => {
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const flt = ctx.createBiquadFilter();
-      flt.type = type;
-      flt.Q.value = q;
-      flt.frequency.setValueAtTime(f0, now + delay);
-      flt.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + delay + dur);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(peak, now + delay);
-      g.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
-      src.connect(flt);
-      flt.connect(g);
-      g.connect(dest);
-      src.start(now + delay);
-      src.stop(now + delay + dur + 0.02);
-    };
-
-    const ping = (delay: number, f0: number, f1: number, dur: number, peak: number, wave: OscillatorType = 'triangle') => {
-      const osc = ctx.createOscillator();
-      osc.type = wave;
-      osc.frequency.setValueAtTime(f0, now + delay);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), now + delay + dur);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(peak, now + delay);
-      g.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
-      osc.connect(g);
-      g.connect(dest);
-      osc.start(now + delay);
-      osc.stop(now + delay + dur + 0.01);
-    };
-
-    if (kind === 'dry_fire') {
-      ping(0, 1950, 720, 0.025, 0.14, 'square');
-      burst(0, 0.022, 'highpass', 2400, 1200, 0.09, 2.0);
-    } else if (kind === 'bullet_casing') {
-      const f = 3200 + Math.random() * 900;
-      ping(0.16, f, f * 0.72, 0.04, 0.055, 'sine');
-      ping(0.24, f * 1.12, f * 0.8, 0.03, 0.035, 'sine');
-    } else if (kind === 'bullet_hit_flesh') {
-      burst(0.01, 0.055, 'lowpass', isHeadshot ? 1600 : 1100, 260, isHeadshot ? 0.20 : 0.14, 0.8);
-      if (isHeadshot) {
-        ping(0.01, 1450, 420, 0.05, 0.12, 'triangle');
-      }
-    } else if (kind === 'bullet_hit_armor') {
-      ping(0.01, 2400 + Math.random() * 400, 950, 0.075, 0.13, 'triangle');
-      burst(0.01, 0.06, 'bandpass', 2900, 1100, 0.10, 2.4);
-    } else if (kind === 'bullet_hit_surface') {
-      const ricochet = Math.random() < 0.45;
-      burst(0.01, 0.05, 'bandpass', 2200, 550, 0.11, 1.4);
-      if (ricochet) {
-        ping(0.015, 1900 + Math.random() * 500, 780, 0.085, 0.06, 'sine');
-      }
-    }
-  }
-
-  /**
-   * Realistic percussive acoustic synthesis for real-world gunfire transients, blasts, knife slashes & foley.
-   */
-  playProceduralTone(kind: 'smg' | 'shotgun' | 'rifle' | 'pistol' | 'knife' | 'sword' | 'reload' | 'mag_out' | 'mag_in' | 'bolt_rack' | 'throw' | 'explosion' | 'eat' | 'bass_thud') {
-    const ctx = this.ensureAudioContext();
-    if (!ctx || !this.noiseBuffer) return;
-    const dest = this.masterGain ?? ctx.destination;
     if (kind === 'smg' || kind === 'shotgun' || kind === 'rifle' || kind === 'pistol') {
-      const rate = kind === 'shotgun' ? 0.78 : kind === 'rifle' ? 0.96 : kind === 'pistol' ? 1.15 : 1.04;
-      const gain = kind === 'shotgun' ? 0.72 : kind === 'rifle' ? 0.62 : kind === 'pistol' ? 0.50 : 0.54;
-      if (gameSoundBank.play(ctx, dest, 'gun_shoot', { gain, rate: rate * (0.97 + Math.random() * 0.06), maxDurationSec: 0.55 })) {
-        return;
-      }
+      const profile = weaponId ? PlayerController.WEAPON_AUDIO_PROFILES[weaponId] : undefined;
+      const isHeavy = kind === 'shotgun' || kind === 'rifle';
+      const soundKey: SoundEffectKey = profile?.soundKey ?? (isHeavy ? 'gun_shoot_heavy' : 'gun_shoot_light');
+      const offsetSec = profile?.offsetSec ?? (isHeavy ? 1.785 : 1.345);
+      const rate = profile?.rate ?? (kind === 'shotgun' ? 0.78 : kind === 'rifle' ? 0.98 : kind === 'pistol' ? 1.08 : 1.00);
+      const gain = profile?.gain ?? (kind === 'shotgun' ? 0.88 : kind === 'rifle' ? 0.78 : kind === 'pistol' ? 0.70 : 0.72);
+      const maxDurationSec = profile?.maxDurationSec ?? (isHeavy ? 0.36 : (shotIntervalSec ? Math.min(0.27, Math.max(0.10, shotIntervalSec)) : 0.27));
+      gameSoundBank.play(ctx, dest, soundKey, {
+        gain,
+        rate: rate * (0.97 + Math.random() * 0.06),
+        offsetSec,
+        maxDurationSec
+      });
+      return;
     } else if (kind === 'sword' || kind === 'knife') {
       if (gameSoundBank.play(ctx, dest, 'sword_slash', {
         gain: kind === 'sword' ? 0.68 : 0.45,
@@ -1206,25 +1199,7 @@ export class PlayerController {
       osc.stop(now + dur + 0.01);
     };
 
-    if (kind === 'smg') {
-      triggerPunch(155, 42, 0.045, 0.24);
-      triggerNoiseBurst(0, 0.075, 'bandpass', 2200, 520, 0.28, 0.7);
-      triggerNoiseBurst(0.01, 0.14, 'lowpass', 950, 220, 0.14, 0.6);
-    } else if (kind === 'pistol') {
-      triggerPunch(190, 48, 0.04, 0.22);
-      triggerNoiseBurst(0, 0.065, 'highpass', 1400, 620, 0.26, 0.6);
-      triggerNoiseBurst(0.005, 0.12, 'bandpass', 1600, 380, 0.16, 0.9);
-    } else if (kind === 'rifle') {
-      triggerPunch(170, 38, 0.065, 0.30);
-      triggerNoiseBurst(0, 0.095, 'bandpass', 2600, 650, 0.34, 0.65);
-      triggerNoiseBurst(0.012, 0.22, 'lowpass', 1100, 240, 0.20, 0.5);
-    } else if (kind === 'shotgun') {
-      triggerPunch(115, 28, 0.13, 0.42);
-      triggerNoiseBurst(0, 0.24, 'lowpass', 2400, 260, 0.40, 0.55);
-      triggerNoiseBurst(0.015, 0.34, 'bandpass', 850, 210, 0.24, 0.7);
-      // Crisp metallic pump-rack click ~0.26s after blast
-      triggerNoiseBurst(0.25, 0.04, 'bandpass', 2800, 1400, 0.09, 2.2);
-    } else if (kind === 'explosion') {
+    if (kind === 'explosion') {
       triggerPunch(92, 22, 0.42, 0.55);
       triggerNoiseBurst(0, 0.85, 'lowpass', 1400, 120, 0.48, 0.6);
       triggerNoiseBurst(0.04, 0.65, 'bandpass', 520, 160, 0.26, 0.7);
@@ -1343,6 +1318,61 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
     this.yaw = yaw;
     this.pitch = 0;
+    this.syncCameraAndAvatar();
+  }
+
+  restoreSavedState(s: SavedGameState['player']) {
+    this.position.set(s.x, s.y, s.z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = s.yaw;
+    this.pitch = s.pitch;
+    this.isFirstPerson = s.isFirstPerson;
+    this.isCrouching = s.isCrouching;
+    this.flashlightOn = s.flashlightOn;
+    this.isDead = s.isDead;
+    this.deathAnimTime = s.isDead ? 1 : 0;
+    this.flashlight.intensity = s.flashlightOn ? 16.0 : 0;
+    this.updateCameraHud(false);
+    this.syncCameraAndAvatar();
+  }
+
+  private syncCameraAndAvatar() {
+    const maxPitch = Math.PI / 2 - 0.05;
+    const effectivePitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch + this.recoilPitch));
+    const lookDir = new THREE.Vector3(
+      -Math.sin(this.yaw) * Math.cos(effectivePitch),
+      Math.sin(effectivePitch),
+      -Math.cos(this.yaw) * Math.cos(effectivePitch)
+    );
+    this.avatarGroup.position.copy(this.position);
+    this.avatarGroup.rotation.y = this.yaw + Math.PI;
+    this.avatarGroup.visible = !this.isFirstPerson;
+    this.fpvHandGroup.visible = this.isFirstPerson;
+
+    if (this.isFirstPerson) {
+      const eyePos = this.position.clone();
+      eyePos.y += this.isCrouching ? 1.18 : 1.62;
+      this.camera.position.copy(eyePos);
+      this.camera.lookAt(eyePos.clone().add(lookDir));
+    } else {
+      const targetY = this.isCrouching ? 1.16 : this.tpHeightOffset;
+      const eyeTarget = this.position.clone().add(new THREE.Vector3(0, targetY, 0));
+      const desiredDist = this.isAiming ? 1.75 : this.tpDistance;
+      const camOffset = new THREE.Vector3(
+        this.tpSideOffset * Math.cos(this.yaw) + desiredDist * Math.sin(this.yaw) * Math.cos(effectivePitch),
+        desiredDist * -Math.sin(effectivePitch) + 0.35,
+        this.tpSideOffset * -Math.sin(this.yaw) + desiredDist * Math.cos(this.yaw) * Math.cos(effectivePitch)
+      );
+      const safePos = this.collision.resolveCameraCollision(eyeTarget, eyeTarget.clone().add(camOffset));
+      const minCamY = this.position.y + 0.32;
+      if (safePos.y < minCamY) safePos.y = minCamY;
+      this.camera.position.copy(safePos);
+      if (safePos.distanceTo(eyeTarget) < 0.55) {
+        this.avatarGroup.visible = false;
+      }
+      this.camera.lookAt(eyeTarget.clone().add(lookDir.clone().multiplyScalar(12)));
+    }
+    this.camera.updateMatrixWorld(true);
   }
 
   update(delta: number) {
@@ -1372,11 +1402,7 @@ export class PlayerController {
       this.isLeftMouseDown = false;
       this.isAiming = false;
       this.velocity.set(0, 0, 0);
-      this.avatarGroup.position.copy(this.position);
-      this.avatarGroup.rotation.y = this.yaw + Math.PI;
-      this.avatarGroup.visible = !this.isFirstPerson;
-      this.fpvHandGroup.visible = this.isFirstPerson;
-      this.camera.updateMatrixWorld(true);
+      this.syncCameraAndAvatar();
       return;
     }
 

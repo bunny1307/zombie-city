@@ -70,7 +70,7 @@ export class GrassWorldSystem {
     if (grassRaw) {
       const items = extractNamedSubNodes(grassRaw.object);
       for (const item of items) {
-        if (item.tris > 850) continue; // Keep fast low-poly tufts for instancing
+        if (item.tris > 550) continue; // Keep fast low-poly tufts for instancing
         item.group.traverse((c) => {
           if (c instanceof THREE.Mesh && c.geometry) {
             const g = c.geometry.clone();
@@ -131,8 +131,8 @@ export class GrassWorldSystem {
 
         const buckets: { x: number; z: number; s: number; r: number }[][] = activeProtos.map(() => []);
 
-        // 5x Grass Density (580 placements per 38.4x38.4m chunk vs old 180 per 48x48m)
-        for (let i = 0; i < 580; i++) {
+        // 260 placements per 38.4x38.4m chunk for smooth FPS & zero streaming hitch
+        for (let i = 0; i < 260; i++) {
           const x = minX + rand() * chunkSize;
           const z = minZ + rand() * chunkSize;
           if (!this.isExcluded(x, z)) {
@@ -175,6 +175,9 @@ export class GrassWorldSystem {
         if (chunkMeshes.length > 0) {
           this.chunks.push({ meshes: chunkMeshes, centerX, centerZ });
         }
+        if ((gx * gridCount + gz) % 3 === 2) {
+          await new Promise((r) => requestAnimationFrame(r));
+        }
       }
     }
   }
@@ -200,8 +203,8 @@ export class GrassWorldSystem {
   }
 
   update(playerPos: THREE.Vector3) {
-    // 68m radius culling keeps only ~4 chunks visible at any time on mobile/low-spec PCs
-    const maxDistSq = 68 * 68;
+    // 56m radius culling keeps nearby chunks lush while preserving high FPS
+    const maxDistSq = 56 * 56;
     for (const c of this.chunks) {
       const dx = c.centerX - playerPos.x;
       const dz = c.centerZ - playerPos.z;

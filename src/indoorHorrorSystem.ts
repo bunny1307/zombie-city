@@ -88,7 +88,6 @@ export class IndoorHorrorSystem {
   lensPickupPos: THREE.Vector3 | null = null;
   private lensRespawnCooldown = 0;
   private lastChestIndex = -1;
-  private devTimerHud: HTMLElement | null = null;
 
   // HUD Clean Night Vignette Overlay (NO grain, NO chromatic splits)
   private fxRoot!: HTMLElement;
@@ -131,7 +130,6 @@ export class IndoorHorrorSystem {
     this.footprintTex = this.createWetFootprintsTexture();
 
     this.mountCleanNightOverlayDom();
-    this.mountDevLensHud();
     this.buildPortraits();
     this.bloodTextures = this.createBloodStainTextures();
     this.bloodMaterials = this.bloodTextures.map(
@@ -205,13 +203,13 @@ export class IndoorHorrorSystem {
         this.tpvMountedLens = lensRes.object.clone(true);
         this.tpvMountedLens.rotation.set(0, Math.PI / 2, 0);
         this.tpvMountedLens.position.set(0, 0, -0.11);
-        this.tpvMountedLens.visible = false;
+        this.tpvMountedLens.visible = this.hasLensEquipped && this.lensRemainingSec > 0;
         tpvTorch.add(this.tpvMountedLens);
 
         this.fpvMountedLens = lensRes.object.clone(true);
         this.fpvMountedLens.rotation.set(0, Math.PI / 2, 0);
         this.fpvMountedLens.position.set(0, 0, -0.11);
-        this.fpvMountedLens.visible = false;
+        this.fpvMountedLens.visible = this.hasLensEquipped && this.lensRemainingSec > 0;
         fpvTorch.add(this.fpvMountedLens);
       }
 
@@ -220,10 +218,26 @@ export class IndoorHorrorSystem {
 
     if (lensRes) {
       this.createRareLensPickupObject(lensRes.object);
-      // Place rare lens inside one randomly chosen supply chest on the map (removed immediately upon collection)
-      this.spawnRareLensInRandomChest();
+      // Place rare lens inside one randomly chosen supply chest on the map (unless player already owns one)
+      if (!this.hasLensEquipped) {
+        this.spawnRareLensInRandomChest();
+      }
     }
     this.refreshDevTimerHud();
+  }
+
+  exportLensState(): { hasLensEquipped: boolean; lensRemainingSec: number } {
+    return {
+      hasLensEquipped: this.hasLensEquipped,
+      lensRemainingSec: this.lensRemainingSec
+    };
+  }
+
+  restoreLensState(lens: { hasLensEquipped: boolean; lensRemainingSec: number }) {
+    this.hasLensEquipped = Boolean(lens.hasLensEquipped && lens.lensRemainingSec > 0);
+    this.lensRemainingSec = this.hasLensEquipped ? Math.max(0, lens.lensRemainingSec) : 0;
+    if (this.tpvMountedLens) this.tpvMountedLens.visible = this.hasLensEquipped;
+    if (this.fpvMountedLens) this.fpvMountedLens.visible = this.hasLensEquipped;
   }
 
   private createRareLensPickupObject(proto: THREE.Object3D) {
@@ -647,37 +661,7 @@ export class IndoorHorrorSystem {
     this.vignetteLayer = vig;
   }
 
-  private mountDevLensHud() {
-    if (document.getElementById('torch-lens-hud')) return;
-    const div = document.createElement('div');
-    div.id = 'torch-lens-hud';
-    div.style.cssText =
-      'position:fixed;bottom:118px;left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:0;' +
-      'background:rgba(11,16,8,0.90);border:2px solid #536434;color:#b5d477;' +
-      'font-family:"Silkscreen",monospace;font-size:10px;z-index:998;pointer-events:none;white-space:nowrap;';
-    document.body.appendChild(div);
-    this.devTimerHud = div;
-  }
-
-  private refreshDevTimerHud() {
-    if (!this.devTimerHud) return;
-    if (this.hasLensEquipped && this.lensRemainingSec > 0) {
-      const m = Math.floor(this.lensRemainingSec / 60);
-      const s = Math.floor(this.lensRemainingSec % 60);
-      const timeStr = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-      const stateTag = this.player.flashlightOn ? 'ACTIVE (LASER)' : 'EQUIPPED (TORCH OFF)';
-      this.devTimerHud.style.color = this.lensRemainingSec < 45 ? '#d98a4a' : '#8ab4f8';
-      this.devTimerHud.innerText = `Torch Lens: ${stateTag} — ${timeStr}`;
-    } else if (this.lensPickupActive && this.lensPickupPos) {
-      const cx = Math.round(this.lensPickupPos.x);
-      const cz = Math.round(this.lensPickupPos.z);
-      this.devTimerHud.style.color = '#7c8796';
-      this.devTimerHud.innerText = `Torch Lens: Rare Chest Spawn @ (${cx}, ${cz})`;
-    } else {
-      this.devTimerHud.style.color = '#6c7685';
-      this.devTimerHud.innerText = 'Torch Lens: Expired / Waiting Rare Spawn';
-    }
-  }
+  private refreshDevTimerHud() {}
 
   /**
    * Probes straight UP from floorY+1.2m via SpatialCollisionSystem so lamps ONLY spawn
